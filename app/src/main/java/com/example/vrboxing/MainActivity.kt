@@ -1,6 +1,7 @@
 package com.example.vrboxing
 
 import android.content.Context
+import android.graphics.Color
 import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
@@ -9,21 +10,24 @@ import android.opengl.GLSurfaceView
 import android.opengl.Matrix
 import android.os.Build
 import android.os.Bundle
+import android.util.Log
 import android.view.MotionEvent
 import android.view.SurfaceHolder
 import android.view.View
 import android.view.WindowInsets
 import android.view.WindowInsetsController
+import android.widget.ScrollView
+import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
 
 class MainActivity : AppCompatActivity(), SensorEventListener {
 
-    private lateinit var glSurfaceView: GLSurfaceView
-    private lateinit var sensorManager: SensorManager
+    private var glSurfaceView: GLSurfaceView? = null
+    private var sensorManager: SensorManager? = null
     private var rotationSensor: Sensor? = null
 
-    private val engine = BoxingEngine()
-    private val menuController = MenuController()
+    private var engine: BoxingEngine? = null
+    private var menuController: MenuController? = null
 
     @Volatile
     private var settings = GameSettings()
@@ -39,29 +43,69 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
     private var currentRollDeg = 0f
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        Thread.setDefaultUncaughtExceptionHandler { _, throwable ->
+            val trace = Log.getStackTraceString(throwable)
+            Log.e("VRBoxingCrash", trace)
+            runOnUiThread { showCrashScreen(trace) }
+        }
+
         super.onCreate(savedInstanceState)
 
-        hideSystemBars()
+        try {
+            hideSystemBars()
 
-        sensorManager = getSystemService(Context.SENSOR_SERVICE) as SensorManager
-        rotationSensor = sensorManager.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR)
+            val eng = BoxingEngine()
+            val menu = MenuController()
+            engine = eng
+            menuController = menu
+            eng.isMenuOpen = menu.isMenuOpen
 
-        engine.isMenuOpen = menuController.isMenuOpen
-        glSurfaceView = createGLSurfaceView()
-        setContentView(glSurfaceView)
+            val sm = getSystemService(Context.SENSOR_SERVICE) as? SensorManager
+            sensorManager = sm
+            rotationSensor = sm?.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR)
+
+            val surface = createGLSurfaceView(eng, menu)
+            glSurfaceView = surface
+            setContentView(surface)
+        } catch (t: Throwable) {
+            showCrashScreen(Log.getStackTraceString(t))
+        }
+    }
+
+    private fun showCrashScreen(details: String) {
+        try {
+            val scroll = ScrollView(this).apply {
+                setBackgroundColor(Color.parseColor("#121212"))
+                setPadding(24, 24, 24, 24)
+            }
+            val tv = TextView(this).apply {
+                setTextColor(Color.parseColor("#FF6B6B"))
+                textSize = 12f
+                text = "VRBoxing Crash Report:\n\n$details"
+            }
+            scroll.addView(tv)
+            setContentView(scroll)
+        } catch (_: Throwable) {
+            // Last-resort fallback if window isn't ready
+        }
     }
 
     private fun setMenuState(open: Boolean) {
-        menuController.setMenuOpen(open)
-        engine.isMenuOpen = menuController.isMenuOpen
+        menuController?.setMenuOpen(open)
+        engine?.isMenuOpen = menuController?.isMenuOpen ?: open
     }
 
     private fun toggleMenuState() {
-        menuController.toggleMenu()
-        engine.isMenuOpen = menuController.isMenuOpen
+        val menu = menuController ?: return
+        menu.toggleMenu()
+        engine?.isMenuOpen = menu.isMenuOpen
     }
 
     private fun executeMenuAction(action: MenuAction) {
+        val menu = menuController ?: return
+        val eng = engine ?: return
+        val surface = glSurfaceView
+
         when (action) {
             MenuAction.NONE -> Unit
             MenuAction.RESUME -> setMenuState(false)
@@ -106,22 +150,22 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
             MenuAction.CYCLE_RESOLUTION -> {
                 resolutionIndex = (resolutionIndex + 1) % resolutionSteps.size
                 settings = settings.copy(resolutionScale = resolutionSteps[resolutionIndex])
-                applyResolutionScale(glSurfaceView.holder)
+                surface?.holder?.let { applyResolutionScale(it) }
             }
             MenuAction.RESET_MATCH -> {
-                engine.resetMatch()
+                eng.resetMatch()
                 setMenuState(false)
             }
         }
     }
 
-    private fun createGLSurfaceView(): GLSurfaceView {
+    private fun createGLSurfaceView(eng: BoxingEngine, menu: MenuController): GLSurfaceView {
         return GLSurfaceView(this).apply {
             setEGLContextClientVersion(2)
             setRenderer(
                 StereoVRRenderer(
-                    engine = engine,
-                    menuController = menuController,
+                    engine = eng,
+                    menuController = menu,
                     headMatrixProvider = { synchronized(headViewMatrix) { headViewMatrix.clone() } },
                     rollDegreesProvider = { currentRollDeg },
                     settingsProvider = { settings }
@@ -164,11 +208,14 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
             graphicsQuality = nextQuality,
             resolutionScale = resolutionSteps[resolutionIndex]
         )
-        applyResolutionScale(glSurfaceView.holder)
+        glSurfaceView?.holder?.let { applyResolutionScale(it) }
     }
 
     override fun onTouchEvent(event: MotionEvent?): Boolean {
-        if (event != null) {
+        val surface = glSurfaceView
+        val menu = menuController
+        val eng = engine
+        if (event != null && surface != null && menu != null && eng != null) {
             if (event.actionMasked == MotionEvent.ACTION_POINTER_DOWN && event.pointerCount >= 3) {
                 toggleMenuState()
                 return true
@@ -180,33 +227,33 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
             }
 
             if (event.actionMasked == MotionEvent.ACTION_DOWN || event.actionMasked == MotionEvent.ACTION_MOVE) {
-                val w = maxOf(1f, glSurfaceView.width.toFloat())
-                val h = maxOf(1f, glSurfaceView.height.toFloat())
+                val w = maxOf(1f, surface.width.toFloat())
+                val h = maxOf(1f, surface.height.toFloat())
                 val touchX = event.getX(0)
                 val touchY = event.getY(0)
                 val normX = ((touchX / w) * 2f) - 1f
                 val normY = 1f - ((touchY / h) * 2f)
 
-                if (menuController.isMenuOpen) {
-                    menuController.updatePointerOnly(normX, normY)
+                if (menu.isMenuOpen) {
+                    menu.updatePointerOnly(normX, normY)
                     if (event.actionMasked == MotionEvent.ACTION_DOWN) {
-                        val action = menuController.handleScreenTap(normX, normY)
+                        val action = menu.handleScreenTap(normX, normY)
                         executeMenuAction(action)
-                        engine.isMenuOpen = menuController.isMenuOpen
+                        eng.isMenuOpen = menu.isMenuOpen
                     }
                     return true
                 }
 
                 if (event.actionMasked == MotionEvent.ACTION_DOWN) {
-                    if (engine.opponentState == OpponentState.KNOCKED_OUT || engine.playerHp <= 0f) {
-                        engine.resetMatch()
+                    if (eng.opponentState == OpponentState.KNOCKED_OUT || eng.playerHp <= 0f) {
+                        eng.resetMatch()
                         return true
                     }
 
                     if (touchX < w / 2f) {
-                        engine.throwPunch(PunchSide.LEFT)
+                        eng.throwPunch(PunchSide.LEFT)
                     } else {
-                        engine.throwPunch(PunchSide.RIGHT)
+                        eng.throwPunch(PunchSide.RIGHT)
                     }
                     return true
                 }
@@ -239,15 +286,15 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         super.onResume()
         hideSystemBars()
         rotationSensor?.let {
-            sensorManager.registerListener(this, it, SensorManager.SENSOR_DELAY_GAME)
+            sensorManager?.registerListener(this, it, SensorManager.SENSOR_DELAY_GAME)
         }
-        glSurfaceView.onResume()
+        glSurfaceView?.onResume()
     }
 
     override fun onPause() {
         super.onPause()
-        sensorManager.unregisterListener(this)
-        glSurfaceView.onPause()
+        sensorManager?.unregisterListener(this)
+        glSurfaceView?.onPause()
     }
 
     private fun hideSystemBars() {
