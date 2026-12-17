@@ -13,7 +13,11 @@ import kotlin.math.sin
 import kotlin.math.tan
 
 class StereoVRRenderer(
-    private val engine: BoxingEngine
+    private val engine: BoxingEngine,
+    private val menuController: Any? = null,
+    private val headMatrixProvider: (() -> FloatArray)? = null,
+    private val rollDegreesProvider: (() -> Float)? = null,
+    private val settingsProvider: (() -> GameSettings)? = null
 ) : GLSurfaceView.Renderer {
 
     var ipdMeters: Float = 0.064f
@@ -108,7 +112,8 @@ class StereoVRRenderer(
     """.trimIndent()
 
     override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
-        val clearColor = mapClearColor(engine.settings.selectedMap)
+        val activeSettings = settingsProvider?.invoke() ?: engine.settings
+        val clearColor = mapClearColor(activeSettings.selectedMap)
         GLES20.glClearColor(clearColor[0], clearColor[1], clearColor[2], 1.0f)
         GLES20.glEnable(GLES20.GL_DEPTH_TEST)
 
@@ -143,36 +148,36 @@ class StereoVRRenderer(
         }
         lastFrameNanos = now
 
-        syncSettingsFromEngine()
+        val activeSettings = syncSettingsFromEngine()
+        headMatrixProvider?.invoke()
+        rollDegreesProvider?.invoke()
         engine.update(deltaTime, headYawDeg)
 
-        val clearColor = mapClearColor(engine.settings.selectedMap)
+        val clearColor = mapClearColor(activeSettings.selectedMap)
         GLES20.glClearColor(clearColor[0], clearColor[1], clearColor[2], 1.0f)
         GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT or GLES20.GL_DEPTH_BUFFER_BIT)
 
         GLES20.glUseProgram(programId)
 
-        if (engine.settings.stereoEnabled) {
+        if (activeSettings.stereoEnabled) {
             val halfWidth = (surfaceWidth / 2).coerceAtLeast(1)
             val aspect = halfWidth.toFloat() / surfaceHeight.toFloat()
             val halfIpd = ipdMeters * 0.5f
 
-            // Left eye
             GLES20.glViewport(0, 0, halfWidth, surfaceHeight)
-            renderEyeScene(-halfIpd, aspect)
+            renderEyeScene(-halfIpd, aspect, activeSettings.selectedMap)
 
-            // Right eye
             GLES20.glViewport(halfWidth, 0, surfaceWidth - halfWidth, surfaceHeight)
-            renderEyeScene(halfIpd, aspect)
+            renderEyeScene(halfIpd, aspect, activeSettings.selectedMap)
         } else {
             val aspect = surfaceWidth.toFloat() / surfaceHeight.toFloat()
             GLES20.glViewport(0, 0, surfaceWidth, surfaceHeight)
-            renderEyeScene(0f, aspect)
+            renderEyeScene(0f, aspect, activeSettings.selectedMap)
         }
     }
 
-    private fun syncSettingsFromEngine() {
-        val settings = engine.settings
+    private fun syncSettingsFromEngine(): GameSettings {
+        val settings = settingsProvider?.invoke() ?: engine.settings
         ipdMeters = settings.ipdMeters
         fovDeg = settings.fovDeg
         detailLevel = when (settings.graphicsQuality) {
@@ -180,9 +185,10 @@ class StereoVRRenderer(
             GraphicsQuality.MEDIUM -> 1
             GraphicsQuality.HIGH -> 2
         }
+        return settings
     }
 
-    private fun renderEyeScene(eyeOffsetX: Float, aspectRatio: Float) {
+    private fun renderEyeScene(eyeOffsetX: Float, aspectRatio: Float, selectedMap: GameMap) {
         val near = 0.1f
         val far = 60.0f
         val top = near * tan(Math.toRadians((fovDeg * 0.5f).toDouble())).toFloat()
@@ -205,7 +211,7 @@ class StereoVRRenderer(
         )
         Matrix.multiplyMM(vpMatrix, 0, projMatrix, 0, viewMatrix, 0)
 
-        drawEnvironment(engine.settings.selectedMap)
+        drawEnvironment(selectedMap)
         drawOpponent()
         drawPlayerGloves(eyeOffsetX)
         drawOpponentHealthBar()
@@ -243,28 +249,25 @@ class StereoVRRenderer(
             OpponentState.IDLE, OpponentState.GUARD -> floatArrayOf(0.25f, 0.55f, 0.85f, 1.0f)
             OpponentState.TELEGRAPH, OpponentState.WINDUP -> floatArrayOf(0.95f, 0.70f, 0.10f, 1.0f)
             OpponentState.ATTACK, OpponentState.STRIKE -> floatArrayOf(0.95f, 0.18f, 0.18f, 1.0f)
-            OpponentState.STUNNED, OpponentState.STAGGERED -> floatArrayOf(0.75f, 0.35f, 0.85f, 1.0f)
+            OpponentState.STUNNED -> floatArrayOf(0.75f, 0.35f, 0.85f, 1.0f)
             OpponentState.KNOCKED_OUT -> floatArrayOf(0.35f, 0.35f, 0.38f, 1.0f)
         }
 
         val yOffset = if (state == OpponentState.KNOCKED_OUT) 0.35f else 1.25f
         val bodyHeight = if (state == OpponentState.KNOCKED_OUT) 0.45f else 1.35f
 
-        // Torso
         drawBox(
             x = oppX, y = yOffset, z = oppZ,
             sx = 0.65f, sy = bodyHeight, sz = 0.35f,
             color = bodyColor
         )
 
-        // Head
         drawBox(
             x = oppX, y = yOffset + bodyHeight * 0.5f + 0.22f, z = oppZ,
             sx = 0.34f, sy = 0.34f, sz = 0.34f,
             color = bodyColor
         )
 
-        // Telegraph / strike glove highlight
         val leftReach = if (state == OpponentState.TELEGRAPH || state == OpponentState.WINDUP) {
             if (engine.telegraphGlove == PunchSide.LEFT) 0.45f else 0.15f
         } else if (state == OpponentState.ATTACK || state == OpponentState.STRIKE) {
@@ -315,14 +318,12 @@ class StereoVRRenderer(
         val hpRatio = (engine.opponentHp / 100.0f).coerceIn(0.0f, 1.0f)
         val barWidth = (1.20f * hpRatio).coerceAtLeast(0.02f)
 
-        // Background bar
         drawBox(
             x = engine.opponentX, y = 2.35f, z = engine.opponentZ - 0.05f,
             sx = 1.24f, sy = 0.12f, sz = 0.04f,
             color = floatArrayOf(0.15f, 0.15f, 0.18f, 1.0f)
         )
 
-        // Remaining HP bar
         val hpColor = if (hpRatio > 0.35f) {
             floatArrayOf(0.20f, 0.85f, 0.35f, 1.0f)
         } else {
