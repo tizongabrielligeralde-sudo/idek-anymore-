@@ -63,7 +63,7 @@ class BoxingEngine(
                     stateTimer = 0f
                 }
             }
-            OpponentState.STUNNED, OpponentState.STAGGERED -> {
+            OpponentState.STUNNED, OpponentState.STUNNED -> {
                 if (stateTimer > 0.6f) {
                     opponentState = OpponentState.IDLE
                     stateTimer = 0f
@@ -91,7 +91,7 @@ class BoxingEngine(
 
         val damage = (power * 10f).coerceIn(2f, 25f)
         opponentHp = (opponentHp - damage).coerceAtLeast(0f)
-        opponentState = if (opponentHp <= 0f) OpponentState.KNOCKED_OUT else OpponentState.STAGGERED
+        opponentState = if (opponentHp <= 0f) OpponentState.KNOCKED_OUT else OpponentState.STUNNED
         stateTimer = 0f
     }
 
