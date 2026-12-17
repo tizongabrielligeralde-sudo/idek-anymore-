@@ -22,7 +22,6 @@ class StereoVRRenderer(
     private var mvpMatrixHandle = 0
     private var colorHandle = 0
     private var halftoneHandle = 0
-    private var screenPosHandle = 0
 
     private var surfaceWidth = 1
     private var surfaceHeight = 1
@@ -36,7 +35,6 @@ class StereoVRRenderer(
     private val vpMatrix = FloatArray(16)
     private val mvpMatrix = FloatArray(16)
 
-    // Low-poly cube centered at origin [-0.5, 0.5]
     private val cubeCoords = floatArrayOf(
         // Front (+Z)
         -0.5f, -0.5f,  0.5f,   0.5f, -0.5f,  0.5f,   0.5f,  0.5f,  0.5f,
@@ -112,7 +110,6 @@ class StereoVRRenderer(
         mvpMatrixHandle = GLES20.glGetUniformLocation(program, "uMVPMatrix")
         colorHandle = GLES20.glGetUniformLocation(program, "vColor")
         halftoneHandle = GLES20.glGetUniformLocation(program, "uHalftoneStrength")
-        screenPosHandle = positionHandle
     }
 
     override fun onSurfaceChanged(unused: GL10?, width: Int, height: Int) {
@@ -134,7 +131,11 @@ class StereoVRRenderer(
         if (menuController.isMenuOpen) {
             GLES20.glClearColor(0.0f, 0.0f, 0.0f, 1.0f)
         } else {
-            GLES20.glClearColor(0.04f, 0.05f, 0.09f, 1.0f)
+            when (settings.selectedMap) {
+                GameMap.RING -> GLES20.glClearColor(0.04f, 0.05f, 0.09f, 1.0f)
+                GameMap.STREET_ALLEY -> GLES20.glClearColor(0.07f, 0.08f, 0.12f, 1.0f)
+                GameMap.BAR -> GLES20.glClearColor(0.11f, 0.05f, 0.04f, 1.0f)
+            }
         }
         GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT or GLES20.GL_DEPTH_BUFFER_BIT)
         GLES20.glUseProgram(program)
@@ -172,67 +173,25 @@ class StereoVRRenderer(
             return
         }
 
-        drawArena(detailLevel)
-        drawRing(detailLevel)
+        drawMapEnvironment(settings.selectedMap, detailLevel)
         drawOpponent()
         drawPlayerGloves()
         drawTouchPointer()
     }
 
-    private fun draw3DMenu(settings: GameSettings) {
-        // Solid black menu backdrop plane & frame in front of the player
-        val menuZ = -1.65f
-        val menuY = 1.52f
-        drawBox(0f, menuY, menuZ, 2.3f, 1.55f, 0.04f, floatArrayOf(0.0f, 0.0f, 0.0f, 1.0f), 0f)
-        drawBox(0f, menuY + 0.78f, menuZ + 0.02f, 2.34f, 0.03f, 0.04f, floatArrayOf(0.85f, 0.2f, 0.25f, 1.0f), 0f)
-        drawBox(0f, menuY - 0.78f, menuZ + 0.02f, 2.34f, 0.03f, 0.04f, floatArrayOf(0.85f, 0.2f, 0.25f, 1.0f), 0f)
-
-        // Render each physical 3D button with halftone dot shading and press depth
-        for (i in menuController.buttons.indices) {
-            val b = menuController.buttons[i]
-            val isHovered = i == menuController.hoveredButtonIndex
-            val isPressed = i == menuController.pressedButtonIndex
-
-            val bx = b.centerX * 0.9f
-            val by = menuY + (b.centerY * 0.68f)
-            val pressDepth = if (isPressed) -0.05f else if (isHovered) 0.025f else 0f
-            val bz = menuZ + 0.08f + pressDepth
-
-            val btnColor = when (b.action) {
-                MenuAction.RESUME -> floatArrayOf(0.20f, 0.72f, 0.36f, 1.0f)
-                MenuAction.TOGGLE_STEREO -> if (settings.stereoEnabled) floatArrayOf(0.22f, 0.52f, 0.92f, 1.0f) else floatArrayOf(0.35f, 0.38f, 0.45f, 1.0f)
-                MenuAction.TOGGLE_HAND_TRACKING -> if (settings.handTrackingEnabled) floatArrayOf(0.88f, 0.52f, 0.16f, 1.0f) else floatArrayOf(0.35f, 0.38f, 0.45f, 1.0f)
-                MenuAction.CYCLE_GRAPHICS -> floatArrayOf(0.58f, 0.28f, 0.86f, 1.0f)
-                MenuAction.CYCLE_RESOLUTION -> floatArrayOf(0.16f, 0.68f, 0.78f, 1.0f)
-                MenuAction.RESET_MATCH -> floatArrayOf(0.88f, 0.20f, 0.24f, 1.0f)
-                MenuAction.NONE -> floatArrayOf(0.4f, 0.4f, 0.4f, 1.0f)
-            }
-
-            val halftoneStrength = if (isPressed) 0.85f else if (isHovered) 0.65f else 0.48f
-            drawBox(bx, by, bz, b.width * 0.95f, b.height * 0.82f, 0.08f, btnColor, halftoneStrength)
+    private fun drawMapEnvironment(map: GameMap, detailLevel: Int) {
+        when (map) {
+            GameMap.RING -> drawRingMap(detailLevel)
+            GameMap.STREET_ALLEY -> drawStreetAlleyMap(detailLevel)
+            GameMap.BAR -> drawBarMap(detailLevel)
         }
     }
 
-    private fun drawTouchPointer() {
-        val px = menuController.pointerX * 0.9f
-        val py = 1.52f + (menuController.pointerY * 0.68f)
-        val pz = -1.48f
-        val pointerSize = if (menuController.isHandClosed) 0.055f else 0.08f
-        val pointerColor = if (menuController.isHandClosed) {
-            floatArrayOf(1.0f, 0.85f, 0.15f, 1.0f)
-        } else {
-            floatArrayOf(1.0f, 1.0f, 1.0f, 1.0f)
+    private fun drawRingMap(detailLevel: Int) {
+        if (detailLevel >= 2) {
+            drawBox(0f, 6.0f, -4.0f, 6.0f, 4.0f, 0.1f, floatArrayOf(0.12f, 0.16f, 0.24f, 0.18f), 0f)
         }
-        drawBox(px, py, pz, pointerSize, pointerSize, pointerSize * 0.6f, pointerColor, 0f)
-    }
 
-    private fun drawArena(detailLevel: Int) {
-        if (detailLevel < 2) return
-        val lightColor = floatArrayOf(0.12f, 0.16f, 0.24f, 0.18f)
-        drawBox(0f, 6.0f, -4.0f, 6.0f, 4.0f, 0.1f, lightColor, 0f)
-    }
-
-    private fun drawRing(detailLevel: Int) {
         val canvasColor = floatArrayOf(0.14f, 0.19f, 0.26f, 1f)
         val apronColor = floatArrayOf(0.09f, 0.12f, 0.18f, 1f)
         drawBox(0f, -0.05f, -2.5f, 5.8f, 0.15f, 5.8f, apronColor, 0f)
@@ -274,6 +233,93 @@ class StereoVRRenderer(
             drawBox(-rx, postHeight * 0.52f,  0.0f - rz - 0.08f, 0.18f, 1.15f, 0.18f, blueCorner, 0f)
             drawBox( rx, postHeight * 0.52f,  0.0f - rz - 0.08f, 0.18f, 1.15f, 0.18f, blueCorner, 0f)
         }
+    }
+
+    private fun drawStreetAlleyMap(detailLevel: Int) {
+        // Asphalt street & alley walls
+        drawBox(0f, 0f, -3.5f, 6.2f, 0.12f, 8.0f, floatArrayOf(0.15f, 0.16f, 0.20f, 1f), 0f)
+        drawBox(-2.6f, 1.6f, -3.5f, 0.25f, 3.2f, 8.0f, floatArrayOf(0.28f, 0.24f, 0.22f, 1f), 0f)
+        drawBox( 2.6f, 1.6f, -3.5f, 0.25f, 3.2f, 8.0f, floatArrayOf(0.25f, 0.23f, 0.25f, 1f), 0f)
+        drawBox(0f, 1.6f, -7.2f, 5.4f, 3.2f, 0.25f, floatArrayOf(0.22f, 0.20f, 0.23f, 1f), 0f)
+
+        // Alleyway dumpsters / crates
+        drawBox(-1.9f, 0.45f, -4.6f, 0.95f, 0.9f, 1.2f, floatArrayOf(0.18f, 0.44f, 0.28f, 1f), 0f)
+        if (detailLevel >= 2) {
+            drawBox(1.9f, 0.35f, -4.2f, 0.7f, 0.7f, 0.7f, floatArrayOf(0.55f, 0.38f, 0.20f, 1f), 0f)
+            // Neon sign bar on alley wall
+            drawBox(1.8f, 2.1f, -5.8f, 0.12f, 0.25f, 1.4f, floatArrayOf(0.95f, 0.22f, 0.58f, 1f), 0f)
+        }
+    }
+
+    private fun drawBarMap(detailLevel: Int) {
+        // Hardwood bar floor & walls
+        drawBox(0f, 0f, -3.5f, 6.4f, 0.12f, 8.0f, floatArrayOf(0.24f, 0.14f, 0.09f, 1f), 0f)
+        drawBox(0f, 1.7f, -7.0f, 6.4f, 3.4f, 0.25f, floatArrayOf(0.20f, 0.11f, 0.08f, 1f), 0f)
+        drawBox(-3.0f, 1.7f, -3.5f, 0.25f, 3.4f, 8.0f, floatArrayOf(0.18f, 0.10f, 0.07f, 1f), 0f)
+        drawBox( 3.0f, 1.7f, -3.5f, 0.25f, 3.4f, 8.0f, floatArrayOf(0.18f, 0.10f, 0.07f, 1f), 0f)
+
+        // Back bar counter & stools
+        drawBox(0f, 0.55f, -5.8f, 4.6f, 1.1f, 0.65f, floatArrayOf(0.42f, 0.22f, 0.12f, 1f), 0f)
+        drawBox(-1.4f, 0.45f, -4.4f, 0.42f, 0.9f, 0.42f, floatArrayOf(0.65f, 0.16f, 0.16f, 1f), 0f)
+        drawBox( 1.4f, 0.45f, -4.4f, 0.42f, 0.9f, 0.42f, floatArrayOf(0.65f, 0.16f, 0.16f, 1f), 0f)
+
+        if (detailLevel >= 2) {
+            // Bottles / warm amber accent strips
+            drawBox(-0.6f, 1.35f, -6.7f, 0.18f, 0.45f, 0.18f, floatArrayOf(0.22f, 0.65f, 0.35f, 1f), 0f)
+            drawBox( 0.6f, 1.35f, -6.7f, 0.18f, 0.45f, 0.18f, floatArrayOf(0.85f, 0.48f, 0.16f, 1f), 0f)
+        }
+    }
+
+    private fun draw3DMenu(settings: GameSettings) {
+        val menuZ = -1.65f
+        val menuY = 1.52f
+        drawBox(0f, menuY, menuZ, 2.4f, 1.78f, 0.04f, floatArrayOf(0.0f, 0.0f, 0.0f, 1.0f), 0f)
+        drawBox(0f, menuY + 0.90f, menuZ + 0.02f, 2.44f, 0.03f, 0.04f, floatArrayOf(0.85f, 0.2f, 0.25f, 1.0f), 0f)
+        drawBox(0f, menuY - 0.90f, menuZ + 0.02f, 2.44f, 0.03f, 0.04f, floatArrayOf(0.85f, 0.2f, 0.25f, 1.0f), 0f)
+
+        for (i in menuController.buttons.indices) {
+            val b = menuController.buttons[i]
+            val isHovered = i == menuController.hoveredButtonIndex
+            val isPressed = i == menuController.pressedButtonIndex
+
+            val bx = b.centerX * 0.9f
+            val by = menuY + (b.centerY * 0.78f)
+            val pressDepth = if (isPressed) -0.05f else if (isHovered) 0.025f else 0f
+            val bz = menuZ + 0.08f + pressDepth
+
+            val btnColor = when (b.action) {
+                MenuAction.RESUME -> floatArrayOf(0.20f, 0.72f, 0.36f, 1.0f)
+                MenuAction.CYCLE_MAP -> when (settings.selectedMap) {
+                    GameMap.RING -> floatArrayOf(0.22f, 0.52f, 0.92f, 1.0f)
+                    GameMap.STREET_ALLEY -> floatArrayOf(0.86f, 0.28f, 0.56f, 1.0f)
+                    GameMap.BAR -> floatArrayOf(0.85f, 0.48f, 0.16f, 1.0f)
+                }
+                MenuAction.TOGGLE_STEREO -> if (settings.stereoEnabled) floatArrayOf(0.22f, 0.52f, 0.92f, 1.0f) else floatArrayOf(0.35f, 0.38f, 0.45f, 1.0f)
+                MenuAction.TOGGLE_HAND_TRACKING -> if (settings.handTrackingEnabled) floatArrayOf(0.88f, 0.52f, 0.16f, 1.0f) else floatArrayOf(0.35f, 0.38f, 0.45f, 1.0f)
+                MenuAction.CYCLE_CAMERA_RESOLUTION -> floatArrayOf(0.25f, 0.65f, 0.52f, 1.0f)
+                MenuAction.CYCLE_CLICK_GESTURE -> floatArrayOf(0.75f, 0.62f, 0.18f, 1.0f)
+                MenuAction.CYCLE_GRAPHICS -> floatArrayOf(0.58f, 0.28f, 0.86f, 1.0f)
+                MenuAction.CYCLE_RESOLUTION -> floatArrayOf(0.16f, 0.68f, 0.78f, 1.0f)
+                MenuAction.RESET_MATCH -> floatArrayOf(0.88f, 0.20f, 0.24f, 1.0f)
+                MenuAction.NONE -> floatArrayOf(0.4f, 0.4f, 0.4f, 1.0f)
+            }
+
+            val halftoneStrength = if (isPressed) 0.85f else if (isHovered) 0.65f else 0.48f
+            drawBox(bx, by, bz, b.width * 0.95f, b.height * 0.76f, 0.07f, btnColor, halftoneStrength)
+        }
+    }
+
+    private fun drawTouchPointer() {
+        val px = menuController.pointerX * 0.9f
+        val py = 1.52f + (menuController.pointerY * 0.78f)
+        val pz = -1.48f
+        val pointerSize = if (menuController.isGestureActive) 0.055f else 0.08f
+        val pointerColor = if (menuController.isGestureActive) {
+            floatArrayOf(1.0f, 0.85f, 0.15f, 1.0f)
+        } else {
+            floatArrayOf(1.0f, 1.0f, 1.0f, 1.0f)
+        }
+        drawBox(px, py, pz, pointerSize, pointerSize, pointerSize * 0.6f, pointerColor, 0f)
     }
 
     private fun drawOpponent() {
