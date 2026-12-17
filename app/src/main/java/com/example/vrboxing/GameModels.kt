@@ -32,9 +32,12 @@ enum class GraphicsQuality(val label: String) {
 enum class OpponentState {
     IDLE,
     TELEGRAPH,
+    WINDUP,
     ATTACK,
+    STRIKE,
     STUNNED,
-    GUARD
+    GUARD,
+    KNOCKED_OUT
 }
 
 data class GameSettings(
