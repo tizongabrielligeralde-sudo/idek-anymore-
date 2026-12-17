@@ -1,6 +1,7 @@
 package com.example.vrboxing
 
 import android.os.SystemClock
+import kotlin.math.hypot
 
 enum class MenuAction {
     NONE,
@@ -9,14 +10,17 @@ enum class MenuAction {
     TOGGLE_HAND_TRACKING,
     CYCLE_GRAPHICS,
     CYCLE_RESOLUTION,
+    CYCLE_CAMERA_RESOLUTION,
+    CYCLE_CLICK_GESTURE,
+    CYCLE_MAP,
     RESET_MATCH
 }
 
 data class MenuButtonSpec(
     val id: Int,
     val label: String,
-    val centerX: Float, // Normalized [-0.65..+0.65] in menu local space
-    val centerY: Float, // Normalized [-0.55..+0.55] in menu local space
+    val centerX: Float,
+    val centerY: Float,
     val width: Float,
     val height: Float,
     val action: MenuAction
@@ -26,101 +30,151 @@ class MenuController {
     var isMenuOpen = false
         private set
 
-    // Normalized pointer coordinates [-1..1] for X and Y across the menu plane
     var pointerX = 0f
         private set
     var pointerY = 0f
         private set
-    var isHandClosed = false
+    var isGestureActive = false
         private set
     var hoveredButtonIndex = -1
         private set
     var pressedButtonIndex = -1
         private set
 
-    // Gesture state for "close hand and open quick" click
+    // State for CLOSE_AND_OPEN_QUICK
     private var handWasClosed = false
     private var closedTimestampMs = 0L
     private val maxClenchToOpenWindowMs = 450L
+
+    // State for PINCH_SNAP
+    private var wasPinching = false
+
+    // State for HOLD_STILL
+    private var holdStartMs = 0L
+    private var lastHoveredIdx = -1
+    private var holdTriggeredForCurrentHover = false
+    private val holdDurationMs = 650L
+
     private val clickCooldownMs = 300L
     private var lastClickTimeMs = 0L
 
     val buttons: List<MenuButtonSpec> = listOf(
-        MenuButtonSpec(0, "RESUME", 0f, 0.42f, 0.72f, 0.14f, MenuAction.RESUME),
-        MenuButtonSpec(1, "STEREO VR", 0f, 0.21f, 0.72f, 0.14f, MenuAction.TOGGLE_STEREO),
-        MenuButtonSpec(2, "HAND TRACK", 0f, 0.00f, 0.72f, 0.14f, MenuAction.TOGGLE_HAND_TRACKING),
-        MenuButtonSpec(3, "GRAPHICS", 0f, -0.21f, 0.72f, 0.14f, MenuAction.CYCLE_GRAPHICS),
-        MenuButtonSpec(4, "RESOLUTION", 0f, -0.42f, 0.72f, 0.14f, MenuAction.CYCLE_RESOLUTION),
-        MenuButtonSpec(5, "RESET MATCH", 0f, -0.63f, 0.72f, 0.14f, MenuAction.RESET_MATCH)
+        MenuButtonSpec(0, "RESUME", 0f, 0.56f, 0.78f, 0.11f, MenuAction.RESUME),
+        MenuButtonSpec(1, "MAP", 0f, 0.40f, 0.78f, 0.11f, MenuAction.CYCLE_MAP),
+        MenuButtonSpec(2, "STEREO VR", 0f, 0.24f, 0.78f, 0.11f, MenuAction.TOGGLE_STEREO),
+        MenuButtonSpec(3, "HAND TRACK", 0f, 0.08f, 0.78f, 0.11f, MenuAction.TOGGLE_HAND_TRACKING),
+        MenuButtonSpec(4, "CAM RES", 0f, -0.08f, 0.78f, 0.11f, MenuAction.CYCLE_CAMERA_RESOLUTION),
+        MenuButtonSpec(5, "GESTURE", 0f, -0.24f, 0.78f, 0.11f, MenuAction.CYCLE_CLICK_GESTURE),
+        MenuButtonSpec(6, "GRAPHICS", 0f, -0.40f, 0.78f, 0.11f, MenuAction.CYCLE_GRAPHICS),
+        MenuButtonSpec(7, "RENDER RES", 0f, -0.56f, 0.78f, 0.11f, MenuAction.CYCLE_RESOLUTION),
+        MenuButtonSpec(8, "RESET MATCH", 0f, -0.72f, 0.78f, 0.11f, MenuAction.RESET_MATCH)
     )
 
     fun toggleMenu() {
         isMenuOpen = !isMenuOpen
-        pressedButtonIndex = -1
-        handWasClosed = false
+        resetGestureTracking()
     }
 
     fun setMenuOpen(open: Boolean) {
         isMenuOpen = open
-        pressedButtonIndex = -1
-        handWasClosed = false
+        resetGestureTracking()
     }
 
-    /**
-     * Updates pointer position in normalized menu coordinates [-1..1] and checks
-     * close-then-quick-open hand state to click the hovered button.
-     */
-    fun updateHandInput(
+    private fun resetGestureTracking() {
+        pressedButtonIndex = -1
+        handWasClosed = false
+        wasPinching = false
+        holdStartMs = 0L
+        lastHoveredIdx = -1
+        holdTriggeredForCurrentHover = false
+    }
+
+    fun updateHandGesture(
         normX: Float,
         normY: Float,
-        closed: Boolean,
+        handClosed: Boolean,
+        pinchDistance: Float,
+        gestureMode: MenuClickGesture,
         nowMs: Long = SystemClock.uptimeMillis()
     ): MenuAction {
         pointerX = normX.coerceIn(-1f, 1f)
         pointerY = normY.coerceIn(-1f, 1f)
-        isHandClosed = closed
-
         hoveredButtonIndex = findButtonAt(pointerX, pointerY)
 
         if (!isMenuOpen) {
-            handWasClosed = closed
-            pressedButtonIndex = -1
+            resetGestureTracking()
+            isGestureActive = false
             return MenuAction.NONE
         }
 
-        // Visual press feedback while hand is closed over a button
-        pressedButtonIndex = if (closed && hoveredButtonIndex != -1) hoveredButtonIndex else -1
+        if (hoveredButtonIndex != lastHoveredIdx) {
+            lastHoveredIdx = hoveredButtonIndex
+            holdStartMs = nowMs
+            holdTriggeredForCurrentHover = false
+        }
 
-        if (closed && !handWasClosed) {
-            handWasClosed = true
-            closedTimestampMs = nowMs
-        } else if (!closed && handWasClosed) {
-            val openDuration = nowMs - closedTimestampMs
-            handWasClosed = false
-            pressedButtonIndex = -1
+        when (gestureMode) {
+            MenuClickGesture.CLOSE_AND_OPEN_QUICK -> {
+                isGestureActive = handClosed
+                pressedButtonIndex = if (handClosed && hoveredButtonIndex != -1) hoveredButtonIndex else -1
 
-            if (openDuration <= maxClenchToOpenWindowMs &&
-                (nowMs - lastClickTimeMs) > clickCooldownMs &&
-                hoveredButtonIndex != -1
-            ) {
-                lastClickTimeMs = nowMs
-                return buttons[hoveredButtonIndex].action
+                if (handClosed && !handWasClosed) {
+                    handWasClosed = true
+                    closedTimestampMs = nowMs
+                } else if (!handClosed && handWasClosed) {
+                    val elapsed = nowMs - closedTimestampMs
+                    handWasClosed = false
+                    pressedButtonIndex = -1
+                    if (elapsed <= maxClenchToOpenWindowMs && canTriggerClick(nowMs) && hoveredButtonIndex != -1) {
+                        lastClickTimeMs = nowMs
+                        return buttons[hoveredButtonIndex].action
+                    }
+                }
+            }
+
+            MenuClickGesture.PINCH_SNAP -> {
+                val isPinching = pinchDistance < 0.065f
+                isGestureActive = isPinching
+                pressedButtonIndex = if (isPinching && hoveredButtonIndex != -1) hoveredButtonIndex else -1
+
+                if (wasPinching && !isPinching && canTriggerClick(nowMs) && hoveredButtonIndex != -1) {
+                    wasPinching = false
+                    pressedButtonIndex = -1
+                    lastClickTimeMs = nowMs
+                    return buttons[hoveredButtonIndex].action
+                }
+                wasPinching = isPinching
+            }
+
+            MenuClickGesture.HOLD_STILL -> {
+                val hovering = hoveredButtonIndex != -1
+                isGestureActive = hovering
+                pressedButtonIndex = if (hovering) hoveredButtonIndex else -1
+                if (hovering && !holdTriggeredForCurrentHover && (nowMs - holdStartMs) >= holdDurationMs && canTriggerClick(nowMs)) {
+                    holdTriggeredForCurrentHover = true
+                    lastClickTimeMs = nowMs
+                    return buttons[hoveredButtonIndex].action
+                }
             }
         }
 
         return MenuAction.NONE
     }
 
-    /**
-     * Allows direct 2D touch/tap on screen when menu is open.
-     */
-    fun handleScreenTap(normX: Float, normY: Float): MenuAction {
-        if (!isMenuOpen) return MenuAction.NONE
+    fun updatePointerOnly(normX: Float, normY: Float) {
         pointerX = normX.coerceIn(-1f, 1f)
         pointerY = normY.coerceIn(-1f, 1f)
-        val idx = findButtonAt(pointerX, pointerY)
-        hoveredButtonIndex = idx
-        return if (idx != -1) buttons[idx].action else MenuAction.NONE
+        hoveredButtonIndex = findButtonAt(pointerX, pointerY)
+    }
+
+    fun handleScreenTap(normX: Float, normY: Float): MenuAction {
+        if (!isMenuOpen) return MenuAction.NONE
+        updatePointerOnly(normX, normY)
+        return if (hoveredButtonIndex != -1) buttons[hoveredButtonIndex].action else MenuAction.NONE
+    }
+
+    private fun canTriggerClick(nowMs: Long): Boolean {
+        return (nowMs - lastClickTimeMs) > clickCooldownMs
     }
 
     private fun findButtonAt(x: Float, y: Float): Int {
@@ -135,5 +189,9 @@ class MenuController {
             }
         }
         return -1
+    }
+
+    fun distance(x1: Float, y1: Float, x2: Float, y2: Float): Float {
+        return hypot((x1 - x2).toDouble(), (y1 - y2).toDouble()).toFloat()
     }
 }
