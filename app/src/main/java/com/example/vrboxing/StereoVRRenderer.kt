@@ -29,10 +29,11 @@ class StereoVRRenderer(
     private val eyeProjMatrix = FloatArray(16)
     private val eyeViewMatrix = FloatArray(16)
     private val modelMatrix = FloatArray(16)
+    private val tempMatrix = FloatArray(16)
     private val vpMatrix = FloatArray(16)
     private val mvpMatrix = FloatArray(16)
 
-    // Unit cube centered at origin (side length = 1.0, so [-0.5, 0.5])
+    // Low-poly cube centered at origin [-0.5, 0.5]
     private val cubeCoords = floatArrayOf(
         // Front (+Z)
         -0.5f, -0.5f,  0.5f,   0.5f, -0.5f,  0.5f,   0.5f,  0.5f,  0.5f,
@@ -79,7 +80,7 @@ class StereoVRRenderer(
     """.trimIndent()
 
     override fun onSurfaceCreated(unused: GL10?, config: EGLConfig?) {
-        GLES20.glClearColor(0.06f, 0.07f, 0.11f, 1.0f)
+        GLES20.glClearColor(0.04f, 0.05f, 0.09f, 1.0f)
         GLES20.glEnable(GLES20.GL_DEPTH_TEST)
 
         val vShader = compileShader(GLES20.GL_VERTEX_SHADER, vertexShaderCode)
@@ -136,36 +137,73 @@ class StereoVRRenderer(
 
     private fun renderEye(eyeOffsetX: Float, headRot: FloatArray, detailLevel: Int) {
         Matrix.setIdentityM(viewMatrix, 0)
-        Matrix.translateM(viewMatrix, 0, -eyeOffsetX, -1.55f, 0f)
+        Matrix.translateM(viewMatrix, 0, -eyeOffsetX, -1.52f, 0f)
         Matrix.multiplyMM(eyeViewMatrix, 0, headRot, 0, viewMatrix, 0)
         Matrix.multiplyMM(vpMatrix, 0, eyeProjMatrix, 0, eyeViewMatrix, 0)
 
+        drawArena(detailLevel)
         drawRing(detailLevel)
         drawOpponent()
         drawPlayerGloves()
     }
 
-    private fun drawRing(detailLevel: Int) {
-        // Canvas floor
-        drawBox(0f, 0f, -2.5f, 5.2f, 0.1f, 5.2f, floatArrayOf(0.16f, 0.20f, 0.28f, 1f))
+    private fun drawArena(detailLevel: Int) {
         if (detailLevel < 2) return
+        // Faint arena spotlight beams
+        val lightColor = floatArrayOf(0.12f, 0.16f, 0.24f, 0.18f)
+        drawBox(0f, 6.0f, -4.0f, 6.0f, 4.0f, 0.1f, lightColor)
+    }
 
-        // Corner posts
-        val postColor = floatArrayOf(0.85f, 0.22f, 0.22f, 1f)
-        drawBox(-2.4f, 0.6f, -5.0f, 0.14f, 1.2f, 0.14f, postColor)
-        drawBox( 2.4f, 0.6f, -5.0f, 0.14f, 1.2f, 0.14f, postColor)
-        drawBox(-2.4f, 0.6f,  0.0f, 0.14f, 1.2f, 0.14f, postColor)
-        drawBox( 2.4f, 0.6f,  0.0f, 0.14f, 1.2f, 0.14f, postColor)
+    private fun drawRing(detailLevel: Int) {
+        // Elevated platform & canvas mat
+        val canvasColor = floatArrayOf(0.14f, 0.19f, 0.26f, 1f)
+        val apronColor = floatArrayOf(0.09f, 0.12f, 0.18f, 1f)
+        drawBox(0f, -0.05f, -2.5f, 5.8f, 0.15f, 5.8f, apronColor) // Skirt
+        drawBox(0f, 0.04f, -2.5f, 5.2f, 0.08f, 5.2f, canvasColor) // Mat
 
-        // Ropes
-        drawBox(0f, 0.95f, -5.0f, 4.8f, 0.04f, 0.04f, floatArrayOf(0.9f, 0.9f, 0.95f, 1f))
-        drawBox(-2.4f, 0.95f, -2.5f, 0.04f, 0.04f, 5.0f, floatArrayOf(0.25f, 0.55f, 0.9f, 1f))
-        drawBox( 2.4f, 0.95f, -2.5f, 0.04f, 0.04f, 5.0f, floatArrayOf(0.25f, 0.55f, 0.9f, 1f))
+        val rx = 2.45f
+        val rz = 0.05f
+        val postHeight = 1.35f
 
-        if (detailLevel >= 3) {
-            drawBox(0f, 1.25f, -5.0f, 4.8f, 0.04f, 0.04f, floatArrayOf(0.9f, 0.9f, 0.95f, 1f))
-            drawBox(-2.4f, 1.25f, -2.5f, 0.04f, 0.04f, 5.0f, floatArrayOf(0.25f, 0.55f, 0.9f, 1f))
-            drawBox( 2.4f, 1.25f, -2.5f, 0.04f, 0.04f, 5.0f, floatArrayOf(0.25f, 0.55f, 0.9f, 1f))
+        // Corner posts with color padding (Red back-left, White back-right, Blue front corner)
+        val redCorner = floatArrayOf(0.85f, 0.20f, 0.20f, 1f)
+        val whiteCorner = floatArrayOf(0.88f, 0.88f, 0.90f, 1f)
+        val blueCorner = floatArrayOf(0.20f, 0.45f, 0.82f, 1f)
+
+        // Corner post pillars
+        drawBox(-rx, postHeight * 0.5f, -5.0f + rz, 0.16f, postHeight, 0.16f, redCorner)
+        drawBox( rx, postHeight * 0.5f, -5.0f + rz, 0.16f, postHeight, 0.16f, whiteCorner)
+        drawBox(-rx, postHeight * 0.5f,  0.0f - rz, 0.16f, postHeight, 0.16f, blueCorner)
+        drawBox( rx, postHeight * 0.5f,  0.0f - rz, 0.16f, postHeight, 0.16f, blueCorner)
+
+        // 4 ropes on all 4 sides: heights at 0.4m, 0.7m, 1.0m, 1.3m
+        val ropeHeights = floatArrayOf(0.38f, 0.68f, 0.98f, 1.28f)
+        val ropeRed = floatArrayOf(0.82f, 0.18f, 0.18f, 1f)
+        val ropeWhite = floatArrayOf(0.92f, 0.92f, 0.95f, 1f)
+        val ropeBlue = floatArrayOf(0.18f, 0.42f, 0.82f, 1f)
+
+        for ((idx, h) in ropeHeights.withIndex()) {
+            val rColor = when (idx % 3) {
+                0 -> ropeRed
+                1 -> ropeWhite
+                else -> ropeBlue
+            }
+            // Back rope
+            drawBox(0f, h, -5.0f + rz, 4.8f, 0.035f, 0.035f, rColor)
+            // Front rope (behind camera line)
+            drawBox(0f, h, 0.0f - rz, 4.8f, 0.035f, 0.035f, rColor)
+            // Left rope
+            drawBox(-rx, h, -2.5f, 0.035f, 0.035f, 5.0f, rColor)
+            // Right rope
+            drawBox(rx, h, -2.5f, 0.035f, 0.035f, 5.0f, rColor)
+        }
+
+        // Turnbuckle padding sleeves (thick padded low-poly cushions)
+        if (detailLevel >= 2) {
+            drawBox(-rx, postHeight * 0.52f, -5.0f + rz + 0.08f, 0.18f, 1.15f, 0.18f, redCorner)
+            drawBox( rx, postHeight * 0.52f, -5.0f + rz + 0.08f, 0.18f, 1.15f, 0.18f, whiteCorner)
+            drawBox(-rx, postHeight * 0.52f,  0.0f - rz - 0.08f, 0.18f, 1.15f, 0.18f, blueCorner)
+            drawBox( rx, postHeight * 0.52f,  0.0f - rz - 0.08f, 0.18f, 1.15f, 0.18f, blueCorner)
         }
     }
 
@@ -179,29 +217,37 @@ class StereoVRRenderer(
             else -> floatArrayOf(0.32f, 0.48f, 0.78f, 1f)
         }
 
+        // Torso, head, and facial block
         drawBox(ox, 1.25f + koDrop, oz, 0.68f, 0.75f, 0.36f, bodyColor)
         drawBox(ox, 1.82f + koDrop, oz, 0.38f, 0.38f, 0.38f, floatArrayOf(0.88f, 0.67f, 0.52f, 1f))
 
+        // Boxer shorts
+        drawBox(ox, 0.82f + koDrop, oz, 0.65f, 0.30f, 0.35f, floatArrayOf(0.18f, 0.38f, 0.72f, 1f))
+
+        // Opponent gloves (highlight red when windup alert)
         val leftAlert = engine.opponentState == OpponentState.WINDUP && engine.telegraphGlove == PunchSide.LEFT
         val rightAlert = engine.opponentState == OpponentState.WINDUP && engine.telegraphGlove == PunchSide.RIGHT
         val leftReach = if (engine.opponentState == OpponentState.STRIKE && engine.telegraphGlove == PunchSide.LEFT) 0.7f else 0f
         val rightReach = if (engine.opponentState == OpponentState.STRIKE && engine.telegraphGlove == PunchSide.RIGHT) 0.7f else 0f
 
         drawGlove(
-            x = ox - 0.48f,
+            x = ox - 0.46f,
             y = 1.42f + koDrop,
             z = oz + 0.35f + leftReach,
-            size = 0.26f,
-            color = if (leftAlert) floatArrayOf(1f, 0.15f, 0.15f, 1f) else floatArrayOf(0.85f, 0.2f, 0.2f, 1f)
+            scale = 0.26f,
+            color = if (leftAlert) floatArrayOf(1f, 0.15f, 0.15f, 1f) else floatArrayOf(0.85f, 0.2f, 0.2f, 1f),
+            isRight = false
         )
         drawGlove(
-            x = ox + 0.48f,
+            x = ox + 0.46f,
             y = 1.42f + koDrop,
             z = oz + 0.35f + rightReach,
-            size = 0.26f,
-            color = if (rightAlert) floatArrayOf(1f, 0.15f, 0.15f, 1f) else floatArrayOf(0.85f, 0.2f, 0.2f, 1f)
+            scale = 0.26f,
+            color = if (rightAlert) floatArrayOf(1f, 0.15f, 0.15f, 1f) else floatArrayOf(0.85f, 0.2f, 0.2f, 1f),
+            isRight = true
         )
 
+        // Floating HP bar
         val hpRatio = (engine.opponentHp / 100f).coerceIn(0f, 1f)
         drawBox(ox, 2.25f + koDrop, oz, 0.9f, 0.09f, 0.05f, floatArrayOf(0.2f, 0.2f, 0.25f, 1f))
         if (hpRatio > 0f) {
@@ -218,20 +264,83 @@ class StereoVRRenderer(
     }
 
     private fun drawPlayerGloves() {
-        val lx = -0.32f
-        val ly = 1.32f
-        val lz = -0.55f - (engine.leftGloveExtend * 1.45f)
-        drawGlove(lx, ly, lz, 0.22f, floatArrayOf(0.92f, 0.18f, 0.22f, 1f))
+        // Detailed low-poly player boxing gloves at guard/punch extensions
+        val baseColorLeft = floatArrayOf(0.92f, 0.16f, 0.20f, 1f)
+        val baseColorRight = floatArrayOf(0.98f, 0.22f, 0.24f, 1f)
 
+        // Left glove
+        val lx = -0.32f
+        val ly = 1.28f
+        val lz = -0.52f - (engine.leftGloveExtend * 1.45f)
+        drawPlayerFist(lx, ly, lz, scale = 0.23f, color = baseColorLeft, isRight = false)
+
+        // Right glove
         val rx = 0.32f
-        val ry = 1.32f
-        val rz = -0.55f - (engine.rightGloveExtend * 1.45f)
-        drawGlove(rx, ry, rz, 0.22f, floatArrayOf(1.0f, 0.28f, 0.18f, 1f))
+        val ry = 1.28f
+        val rz = -0.52f - (engine.rightGloveExtend * 1.45f)
+        drawPlayerFist(rx, ry, rz, scale = 0.23f, color = baseColorRight, isRight = true)
     }
 
-    private fun drawGlove(x: Float, y: Float, z: Float, size: Float, color: FloatArray) {
-        drawBox(x, y, z, size, size * 0.95f, size * 1.15f, color)
-        drawBox(x, y - size * 0.05f, z + size * 0.65f, size * 0.78f, size * 0.72f, size * 0.45f, floatArrayOf(0.14f, 0.14f, 0.18f, 1f))
+    /**
+     * Renders a multi-part low-poly boxing glove with wrist cuffs, knuckles, thumb, and angled tilt
+     */
+    private fun drawPlayerFist(x: Float, y: Float, z: Float, scale: Float, color: FloatArray, isRight: Boolean) {
+        Matrix.setIdentityM(tempMatrix, 0)
+        Matrix.translateM(tempMatrix, 0, x, y, z)
+
+        // Angle fists inward slightly in authentic guard posture
+        val rotAngle = if (isRight) -14f else 14f
+        Matrix.rotateM(tempMatrix, 0, rotAngle, 0f, 1f, 0f)
+        Matrix.rotateM(tempMatrix, 0, 10f, 1f, 0f, 0f) // tilted forward
+
+        // 1. Forearm/Wrist sleeve extension
+        drawSubBox(tempMatrix, 0f, -scale * 0.7f, scale * 0.9f, scale * 0.65f, scale * 0.7f, scale * 1.1f, floatArrayOf(0.18f, 0.18f, 0.22f, 1f))
+
+        // 2. Dark wrist cuff with red accent trim
+        drawSubBox(tempMatrix, 0f, -scale * 0.32f, scale * 0.45f, scale * 0.88f, scale * 0.42f, scale * 0.75f, floatArrayOf(0.14f, 0.15f, 0.18f, 1f))
+        drawSubBox(tempMatrix, 0f, -scale * 0.15f, scale * 0.45f, scale * 0.92f, scale * 0.08f, scale * 0.78f, color)
+
+        // 3. Main padded fist knuckle block
+        drawSubBox(tempMatrix, 0f, scale * 0.05f, -scale * 0.12f, scale * 1.05f, scale * 0.85f, scale * 1.25f, color)
+
+        // 4. Curved front knuckle cap (faceted front impact padding)
+        drawSubBox(tempMatrix, 0f, scale * 0.12f, -scale * 0.65f, scale * 0.96f, scale * 0.75f, scale * 0.45f, color)
+
+        // 5. Thumb (tucked along inner side)
+        val thumbOffset = if (isRight) -scale * 0.52f else scale * 0.52f
+        drawSubBox(tempMatrix, thumbOffset, -scale * 0.05f, -scale * 0.25f, scale * 0.38f, scale * 0.42f, scale * 0.65f, color)
+
+        // 6. Inner palm/finger tuck padding (dark contrast)
+        drawSubBox(tempMatrix, 0f, -scale * 0.22f, -scale * 0.15f, scale * 0.75f, scale * 0.22f, scale * 0.82f, floatArrayOf(0.12f, 0.12f, 0.15f, 1f))
+    }
+
+    private fun drawGlove(x: Float, y: Float, z: Float, scale: Float, color: FloatArray, isRight: Boolean) {
+        drawPlayerFist(x, y, z, scale, color, isRight)
+    }
+
+    private fun drawSubBox(
+        parentMatrix: FloatArray,
+        tx: Float,
+        ty: Float,
+        tz: Float,
+        sx: Float,
+        sy: Float,
+        sz: Float,
+        color: FloatArray
+    ) {
+        Matrix.setIdentityM(modelMatrix, 0)
+        Matrix.translateM(modelMatrix, 0, tx, ty, tz)
+        Matrix.scaleM(modelMatrix, 0, sx, sy, sz)
+        Matrix.multiplyMM(mvpMatrix, 0, parentMatrix, 0, modelMatrix, 0)
+        Matrix.multiplyMM(tempMatrix, 0, vpMatrix, 0, mvpMatrix, 0)
+
+        GLES20.glUniformMatrix4fv(mvpMatrixHandle, 1, false, tempMatrix, 0)
+        GLES20.glUniform4fv(colorHandle, 1, color, 0)
+
+        GLES20.glEnableVertexAttribArray(positionHandle)
+        GLES20.glVertexAttribPointer(positionHandle, 3, GLES20.GL_FLOAT, false, 0, cubeBuffer)
+        GLES20.glDrawArrays(GLES20.GL_TRIANGLES, 0, 36)
+        GLES20.glDisableVertexAttribArray(positionHandle)
     }
 
     private fun drawBox(
