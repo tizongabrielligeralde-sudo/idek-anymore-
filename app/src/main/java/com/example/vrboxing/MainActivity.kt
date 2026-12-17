@@ -22,6 +22,10 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
     private var rotationSensor: Sensor? = null
 
     private val engine = BoxingEngine()
+    private var settings = GameSettings()
+    private val resolutionSteps = floatArrayOf(1.0f, 0.75f, 0.5f)
+    private var resolutionIndex = 0
+
     private val rawRotationMatrix = FloatArray(9)
     private val headViewMatrix = FloatArray(16).apply { Matrix.setIdentityM(this, 0) }
     private val orientationAngles = FloatArray(3)
@@ -35,35 +39,81 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         sensorManager = getSystemService(Context.SENSOR_SERVICE) as SensorManager
         rotationSensor = sensorManager.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR)
 
-        glSurfaceView = GLSurfaceView(this).apply {
+        glSurfaceView = createGLSurfaceView()
+        setContentView(glSurfaceView)
+    }
+
+    private fun createGLSurfaceView(): GLSurfaceView {
+        return GLSurfaceView(this).apply {
             setEGLContextClientVersion(2)
             setRenderer(
                 StereoVRRenderer(
                     engine = engine,
                     headMatrixProvider = { synchronized(headViewMatrix) { headViewMatrix.clone() } },
-                    rollDegreesProvider = { currentRollDeg }
+                    rollDegreesProvider = { currentRollDeg },
+                    settingsProvider = { settings }
                 )
             )
             renderMode = GLSurfaceView.RENDERMODE_CONTINUOUSLY
-        }
+            holder.addCallback(object : android.view.SurfaceHolder.Callback {
+                override fun surfaceCreated(holder: android.view.SurfaceHolder) {
+                    applyResolutionScale(holder)
+                }
 
-        setContentView(glSurfaceView)
+                override fun surfaceChanged(
+                    holder: android.view.SurfaceHolder,
+                    format: Int,
+                    width: Int,
+                    height: Int
+                ) = Unit
+
+                override fun surfaceDestroyed(holder: android.view.SurfaceHolder) = Unit
+            })
+        }
+    }
+
+    private fun applyResolutionScale(holder: android.view.SurfaceHolder) {
+        val metrics = resources.displayMetrics
+        val targetW = maxOf(1, (metrics.widthPixels * settings.resolutionScale).toInt())
+        val targetH = maxOf(1, (metrics.heightPixels * settings.resolutionScale).toInt())
+        holder.setFixedSize(targetW, targetH)
+    }
+
+    private fun cycleGraphicsAndResolution() {
+        val nextQuality = when (settings.graphicsQuality) {
+            GraphicsQuality.MEDIUM -> GraphicsQuality.HIGH
+            GraphicsQuality.HIGH -> GraphicsQuality.LOW
+            GraphicsQuality.LOW -> GraphicsQuality.MEDIUM
+        }
+        resolutionIndex = (resolutionIndex + 1) % resolutionSteps.size
+        settings = settings.copy(
+            graphicsQuality = nextQuality,
+            resolutionScale = resolutionSteps[resolutionIndex]
+        )
+        glSurfaceView.holder.let { applyResolutionScale(it) }
     }
 
     override fun onTouchEvent(event: MotionEvent?): Boolean {
-        if (event != null && event.action == MotionEvent.ACTION_DOWN) {
-            if (engine.opponentState == OpponentState.KNOCKED_OUT || engine.playerHp <= 0f) {
-                engine.resetMatch()
+        if (event != null) {
+            if (event.action == MotionEvent.ACTION_POINTER_DOWN && event.pointerCount >= 2) {
+                cycleGraphicsAndResolution()
                 return true
             }
 
-            val midX = glSurfaceView.width / 2f
-            if (event.x < midX) {
-                engine.throwPunch(PunchSide.LEFT)
-            } else {
-                engine.throwPunch(PunchSide.RIGHT)
+            if (event.action == MotionEvent.ACTION_DOWN) {
+                if (engine.opponentState == OpponentState.KNOCKED_OUT || engine.playerHp <= 0f) {
+                    engine.resetMatch()
+                    return true
+                }
+
+                val midX = glSurfaceView.width / 2f
+                if (event.x < midX) {
+                    engine.throwPunch(PunchSide.LEFT)
+                } else {
+                    engine.throwPunch(PunchSide.RIGHT)
+                }
+                return true
             }
-            return true
         }
         return super.onTouchEvent(event)
     }
@@ -75,7 +125,6 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         SensorManager.getOrientation(rawRotationMatrix, orientationAngles)
         currentRollDeg = Math.toDegrees(orientationAngles[2].toDouble()).toFloat()
 
-        // Convert 3x3 rotation matrix into a 4x4 camera rotation matrix
         val rot4 = FloatArray(16)
         rot4[0] = rawRotationMatrix[0]; rot4[1] = rawRotationMatrix[1]; rot4[2] = rawRotationMatrix[2]; rot4[3] = 0f
         rot4[4] = rawRotationMatrix[3]; rot4[5] = rawRotationMatrix[4]; rot4[6] = rawRotationMatrix[5]; rot4[7] = 0f
