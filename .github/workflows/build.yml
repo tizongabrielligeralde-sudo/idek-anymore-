@@ -32,7 +32,27 @@ jobs:
           chmod +x gradlew
 
       - name: Build Debug APK
-        run: ./gradlew assembleDebug
+        run: |
+          cat << 'EOF' > /tmp/init.gradle
+          settingsEvaluated { settings ->
+            settings.pluginManagement {
+              repositories {
+                google()
+                mavenCentral()
+                gradlePluginPortal()
+              }
+            }
+          }
+          gradle.beforeProject { project ->
+            project.buildscript {
+              repositories {
+                google()
+                mavenCentral()
+              }
+            }
+          }
+          EOF
+          ./gradlew assembleDebug --init-script /tmp/init.gradle
 
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
