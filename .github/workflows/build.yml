@@ -33,7 +33,7 @@ jobs:
 
       - name: Build Debug APK
         run: |
-          python3 - << 'PYEOF'
+          python3 - << 'EOF'
           import os, shutil
           for root, dirs, files in os.walk(".", topdown=False):
               for name in files:
@@ -42,7 +42,7 @@ jobs:
               for name in dirs:
                   if "\u200b" in name:
                       shutil.rmtree(os.path.join(root, name))
-          PYEOF
+          EOF
 
           cat << 'EOF' > settings.gradle.kts
           pluginManagement {
