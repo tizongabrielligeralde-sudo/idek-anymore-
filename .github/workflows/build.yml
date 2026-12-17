@@ -35,10 +35,13 @@ jobs:
         run: |
           python3 -c '
           import os, shutil
-          for name in os.listdir("."):
-              if "\u200b" in name:
-                  p = os.path.join(".", name)
-                  shutil.rmtree(p) if os.path.isdir(p) else os.remove(p)
+          for root, dirs, files in os.walk(".", topdown=False):
+              for name in files:
+                  if "\u200b" in name:
+                      os.remove(os.path.join(root, name))
+              for name in dirs:
+                  if "\u200b" in name:
+                      shutil.rmtree(os.path.join(root, name))
           '
           cat << 'EOF' > settings.gradle.kts
           pluginManagement {
@@ -60,7 +63,9 @@ jobs:
           rootProject.name = "VRBoxing"
           include(":app")
           EOF
-          ./gradlew projects
+          ls -la app || true
+          cat app/build.gradle.kts || true
+          ./gradlew :app:tasks --all | head -n 60
           ./gradlew :app:assembleDebug
 
       - name: Upload APK Artifact
