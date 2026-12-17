@@ -12,7 +12,8 @@ import javax.microedition.khronos.opengles.GL10
 class StereoVRRenderer(
     private val engine: BoxingEngine,
     private val headMatrixProvider: () -> FloatArray,
-    private val rollDegreesProvider: () -> Float
+    private val rollDegreesProvider: () -> Float,
+    private val settingsProvider: () -> GameSettings
 ) : GLSurfaceView.Renderer {
 
     private var program = 0
@@ -106,52 +107,66 @@ class StereoVRRenderer(
         lastFrameNs = now
 
         engine.update(dt, rollDegreesProvider())
+        val settings = settingsProvider()
+        val quality = settings.graphicsQuality
 
         GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT or GLES20.GL_DEPTH_BUFFER_BIT)
         GLES20.glUseProgram(program)
 
-        val eyeWidth = surfaceWidth / 2
-        val aspect = eyeWidth.toFloat() / surfaceHeight.toFloat()
-        Matrix.perspectiveM(eyeProjMatrix, 0, 75f, aspect, 0.1f, 40f)
-
         val headRot = headMatrixProvider()
-        // Interpupillary distance offset (left eye = -0.032m, right eye = +0.032m)
-        val ipdHalf = 0.032f
+        val ipdHalf = quality.ipdMeters * 0.5f
 
-        // Left eye viewport
-        GLES20.glViewport(0, 0, eyeWidth, surfaceHeight)
-        renderEye(-ipdHalf, headRot)
+        if (settings.stereoEnabled) {
+            val eyeWidth = surfaceWidth / 2
+            val aspect = eyeWidth.toFloat() / surfaceHeight.toFloat()
+            Matrix.perspectiveM(eyeProjMatrix, 0, quality.fovDeg, aspect, 0.1f, 40f)
 
-        // Right eye viewport
-        GLES20.glViewport(eyeWidth, 0, eyeWidth, surfaceHeight)
-        renderEye(+ipdHalf, headRot)
+            GLES20.glViewport(0, 0, eyeWidth, surfaceHeight)
+            renderEye(-ipdHalf, headRot, quality.detailLevel)
+
+            GLES20.glViewport(eyeWidth, 0, eyeWidth, surfaceHeight)
+            renderEye(+ipdHalf, headRot, quality.detailLevel)
+        } else {
+            val aspect = surfaceWidth.toFloat() / surfaceHeight.toFloat()
+            Matrix.perspectiveM(eyeProjMatrix, 0, quality.fovDeg, aspect, 0.1f, 40f)
+            GLES20.glViewport(0, 0, surfaceWidth, surfaceHeight)
+            renderEye(0f, headRot, quality.detailLevel)
+        }
     }
 
-    private fun renderEye(eyeOffsetX: Float, headRot: FloatArray) {
-        // Apply head rotation to camera view
+    private fun renderEye(eyeOffsetX: Float, headRot: FloatArray, detailLevel: Int) {
         Matrix.setIdentityM(viewMatrix, 0)
         Matrix.translateM(viewMatrix, 0, -eyeOffsetX, -1.55f, 0f)
         Matrix.multiplyMM(eyeViewMatrix, 0, headRot, 0, viewMatrix, 0)
         Matrix.multiplyMM(vpMatrix, 0, eyeProjMatrix, 0, eyeViewMatrix, 0)
 
-        drawRing()
+        drawRing(detailLevel)
         drawOpponent()
         drawPlayerGloves()
     }
 
-    private fun drawRing() {
+    private fun drawRing(detailLevel: Int) {
         // Canvas floor
         drawBox(0f, 0f, -2.5f, 5.2f, 0.1f, 5.2f, floatArrayOf(0.16f, 0.20f, 0.28f, 1f))
+        if (detailLevel < 2) return
+
         // Corner posts
         val postColor = floatArrayOf(0.85f, 0.22f, 0.22f, 1f)
         drawBox(-2.4f, 0.6f, -5.0f, 0.14f, 1.2f, 0.14f, postColor)
         drawBox( 2.4f, 0.6f, -5.0f, 0.14f, 1.2f, 0.14f, postColor)
         drawBox(-2.4f, 0.6f,  0.0f, 0.14f, 1.2f, 0.14f, postColor)
         drawBox( 2.4f, 0.6f,  0.0f, 0.14f, 1.2f, 0.14f, postColor)
-        // Back & side ropes
+
+        // Ropes
         drawBox(0f, 0.95f, -5.0f, 4.8f, 0.04f, 0.04f, floatArrayOf(0.9f, 0.9f, 0.95f, 1f))
         drawBox(-2.4f, 0.95f, -2.5f, 0.04f, 0.04f, 5.0f, floatArrayOf(0.25f, 0.55f, 0.9f, 1f))
         drawBox( 2.4f, 0.95f, -2.5f, 0.04f, 0.04f, 5.0f, floatArrayOf(0.25f, 0.55f, 0.9f, 1f))
+
+        if (detailLevel >= 3) {
+            drawBox(0f, 1.25f, -5.0f, 4.8f, 0.04f, 0.04f, floatArrayOf(0.9f, 0.9f, 0.95f, 1f))
+            drawBox(-2.4f, 1.25f, -2.5f, 0.04f, 0.04f, 5.0f, floatArrayOf(0.25f, 0.55f, 0.9f, 1f))
+            drawBox( 2.4f, 1.25f, -2.5f, 0.04f, 0.04f, 5.0f, floatArrayOf(0.25f, 0.55f, 0.9f, 1f))
+        }
     }
 
     private fun drawOpponent() {
@@ -164,11 +179,9 @@ class StereoVRRenderer(
             else -> floatArrayOf(0.32f, 0.48f, 0.78f, 1f)
         }
 
-        // Torso & head
         drawBox(ox, 1.25f + koDrop, oz, 0.68f, 0.75f, 0.36f, bodyColor)
         drawBox(ox, 1.82f + koDrop, oz, 0.38f, 0.38f, 0.38f, floatArrayOf(0.88f, 0.67f, 0.52f, 1f))
 
-        // Opponent gloves (highlight bright red when telegraphing a strike)
         val leftAlert = engine.opponentState == OpponentState.WINDUP && engine.telegraphGlove == PunchSide.LEFT
         val rightAlert = engine.opponentState == OpponentState.WINDUP && engine.telegraphGlove == PunchSide.RIGHT
         val leftReach = if (engine.opponentState == OpponentState.STRIKE && engine.telegraphGlove == PunchSide.LEFT) 0.7f else 0f
@@ -178,18 +191,17 @@ class StereoVRRenderer(
             x = ox - 0.48f,
             y = 1.42f + koDrop,
             z = oz + 0.35f + leftReach,
-            scale = 0.26f,
+            size = 0.26f,
             color = if (leftAlert) floatArrayOf(1f, 0.15f, 0.15f, 1f) else floatArrayOf(0.85f, 0.2f, 0.2f, 1f)
         )
         drawGlove(
             x = ox + 0.48f,
             y = 1.42f + koDrop,
             z = oz + 0.35f + rightReach,
-            scale = 0.26f,
+            size = 0.26f,
             color = if (rightAlert) floatArrayOf(1f, 0.15f, 0.15f, 1f) else floatArrayOf(0.85f, 0.2f, 0.2f, 1f)
         )
 
-        // Floating opponent HP bar above head
         val hpRatio = (engine.opponentHp / 100f).coerceIn(0f, 1f)
         drawBox(ox, 2.25f + koDrop, oz, 0.9f, 0.09f, 0.05f, floatArrayOf(0.2f, 0.2f, 0.25f, 1f))
         if (hpRatio > 0f) {
@@ -206,13 +218,11 @@ class StereoVRRenderer(
     }
 
     private fun drawPlayerGloves() {
-        // Left boxing glove (crimson) in guard / jab extension
         val lx = -0.32f
         val ly = 1.32f
         val lz = -0.55f - (engine.leftGloveExtend * 1.45f)
         drawGlove(lx, ly, lz, 0.22f, floatArrayOf(0.92f, 0.18f, 0.22f, 1f))
 
-        // Right boxing glove (bright red-orange) in guard / jab extension
         val rx = 0.32f
         val ry = 1.32f
         val rz = -0.55f - (engine.rightGloveExtend * 1.45f)
@@ -220,9 +230,7 @@ class StereoVRRenderer(
     }
 
     private fun drawGlove(x: Float, y: Float, z: Float, size: Float, color: FloatArray) {
-        // Main padded glove body
         drawBox(x, y, z, size, size * 0.95f, size * 1.15f, color)
-        // Wrist cuff
         drawBox(x, y - size * 0.05f, z + size * 0.65f, size * 0.78f, size * 0.72f, size * 0.45f, floatArrayOf(0.14f, 0.14f, 0.18f, 1f))
     }
 
