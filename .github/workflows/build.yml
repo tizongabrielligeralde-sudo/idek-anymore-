@@ -43,69 +43,72 @@ jobs:
                   if "\u200b" in name:
                       shutil.rmtree(os.path.join(root, name))
           '
+
           cat << 'EOF' > settings.gradle.kts
-          pluginManagement {
-              repositories {
-                  google()
-                  mavenCentral()
-                  gradlePluginPortal()
-              }
-          }
+pluginManagement {
+    repositories {
+        google()
+        mavenCentral()
+        gradlePluginPortal()
+    }
+}
 
-          dependencyResolutionManagement {
-              repositoriesMode.set(RepositoriesMode.PREFER_PROJECT)
-              repositories {
-                  google()
-                  mavenCentral()
-              }
-          }
+dependencyResolutionManagement {
+    repositoriesMode.set(RepositoriesMode.PREFER_PROJECT)
+    repositories {
+        google()
+        mavenCentral()
+    }
+}
 
-          rootProject.name = "VRBoxing"
-          include(":app")
-          EOF
+rootProject.name = "VRBoxing"
+include(":app")
+EOF
+
           mkdir -p app
           if [ ! -f app/build.gradle.kts ]; then
             cat << 'EOF' > app/build.gradle.kts
-            plugins {
-                id("com.android.application")
-                id("org.jetbrains.kotlin.android")
-            }
+plugins {
+    id("com.android.application")
+    id("org.jetbrains.kotlin.android")
+}
 
-            android {
-                namespace = "com.example.vrboxing"
-                compileSdk = 34
+android {
+    namespace = "com.example.vrboxing"
+    compileSdk = 34
 
-                defaultConfig {
-                    applicationId = "com.example.vrboxing"
-                    minSdk = 26
-                    targetSdk = 34
-                    versionCode = 1
-                    versionName = "1.0"
-                }
+    defaultConfig {
+        applicationId = "com.example.vrboxing"
+        minSdk = 26
+        targetSdk = 34
+        versionCode = 1
+        versionName = "1.0"
+    }
 
-                buildTypes {
-                    release {
-                        isMinifyEnabled = false
-                    }
-                }
+    buildTypes {
+        release {
+            isMinifyEnabled = false
+        }
+    }
 
-                compileOptions {
-                    sourceCompatibility = JavaVersion.VERSION_17
-                    targetCompatibility = JavaVersion.VERSION_17
-                }
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
 
-                kotlinOptions {
-                    jvmTarget = "17"
-                }
-            }
+    kotlinOptions {
+        jvmTarget = "17"
+    }
+}
 
-            dependencies {
-                implementation("androidx.core:core-ktx:1.13.1")
-                implementation("androidx.appcompat:appcompat:1.7.0")
-                implementation("com.google.mediapipe:tasks-vision:0.10.14")
-            }
-            EOF
+dependencies {
+    implementation("androidx.core:core-ktx:1.13.1")
+    implementation("androidx.appcompat:appcompat:1.7.0")
+    implementation("com.google.mediapipe:tasks-vision:0.10.14")
+}
+EOF
           fi
+
           ./gradlew :app:assembleDebug
 
       - name: Upload APK Artifact
