@@ -49,11 +49,35 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         when (action) {
             MenuAction.NONE -> Unit
             MenuAction.RESUME -> menuController.setMenuOpen(false)
+            MenuAction.CYCLE_MAP -> {
+                val nextMap = when (settings.selectedMap) {
+                    GameMap.RING -> GameMap.STREET_ALLEY
+                    GameMap.STREET_ALLEY -> GameMap.BAR
+                    GameMap.BAR -> GameMap.RING
+                }
+                settings = settings.copy(selectedMap = nextMap)
+            }
             MenuAction.TOGGLE_STEREO -> {
                 settings = settings.copy(stereoEnabled = !settings.stereoEnabled)
             }
             MenuAction.TOGGLE_HAND_TRACKING -> {
                 settings = settings.copy(handTrackingEnabled = !settings.handTrackingEnabled)
+            }
+            MenuAction.CYCLE_CAMERA_RESOLUTION -> {
+                val nextCamRes = when (settings.cameraResolution) {
+                    CameraResolution.LOW -> CameraResolution.MEDIUM
+                    CameraResolution.MEDIUM -> CameraResolution.HIGH
+                    CameraResolution.HIGH -> CameraResolution.LOW
+                }
+                settings = settings.copy(cameraResolution = nextCamRes)
+            }
+            MenuAction.CYCLE_CLICK_GESTURE -> {
+                val nextGesture = when (settings.menuClickGesture) {
+                    MenuClickGesture.CLOSE_AND_OPEN_QUICK -> MenuClickGesture.PINCH_SNAP
+                    MenuClickGesture.PINCH_SNAP -> MenuClickGesture.HOLD_STILL
+                    MenuClickGesture.HOLD_STILL -> MenuClickGesture.CLOSE_AND_OPEN_QUICK
+                }
+                settings = settings.copy(menuClickGesture = nextGesture)
             }
             MenuAction.CYCLE_GRAPHICS -> {
                 val nextQuality = when (settings.graphicsQuality) {
@@ -128,13 +152,11 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
 
     override fun onTouchEvent(event: MotionEvent?): Boolean {
         if (event != null) {
-            // 3-finger tap toggles the 3D menu
             if (event.actionMasked == MotionEvent.ACTION_POINTER_DOWN && event.pointerCount >= 3) {
                 menuController.toggleMenu()
                 return true
             }
 
-            // 2-finger tap cycles graphics and resolution
             if (event.actionMasked == MotionEvent.ACTION_POINTER_DOWN && event.pointerCount == 2) {
                 cycleGraphicsAndResolution()
                 return true
@@ -147,7 +169,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
                 val normY = 1f - ((event.y / h) * 2f)
 
                 if (menuController.isMenuOpen) {
-                    menuController.updateHandInput(normX, normY, closed = false)
+                    menuController.updatePointerOnly(normX, normY)
                     if (event.actionMasked == MotionEvent.ACTION_DOWN) {
                         val action = menuController.handleScreenTap(normX, normY)
                         executeMenuAction(action)
