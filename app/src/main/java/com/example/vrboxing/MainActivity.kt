@@ -10,6 +10,7 @@ import android.opengl.Matrix
 import android.os.Build
 import android.os.Bundle
 import android.view.MotionEvent
+import android.view.SurfaceHolder
 import android.view.View
 import android.view.WindowInsets
 import android.view.WindowInsetsController
@@ -22,6 +23,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
     private var rotationSensor: Sensor? = null
 
     private val engine = BoxingEngine()
+    private val menuController = MenuController()
     private var settings = GameSettings()
     private val resolutionSteps = floatArrayOf(1.0f, 0.75f, 0.5f)
     private var resolutionIndex = 0
@@ -43,36 +45,67 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         setContentView(glSurfaceView)
     }
 
+    private fun executeMenuAction(action: MenuAction) {
+        when (action) {
+            MenuAction.NONE -> Unit
+            MenuAction.RESUME -> menuController.setMenuOpen(false)
+            MenuAction.TOGGLE_STEREO -> {
+                settings = settings.copy(stereoEnabled = !settings.stereoEnabled)
+            }
+            MenuAction.TOGGLE_HAND_TRACKING -> {
+                settings = settings.copy(handTrackingEnabled = !settings.handTrackingEnabled)
+            }
+            MenuAction.CYCLE_GRAPHICS -> {
+                val nextQuality = when (settings.graphicsQuality) {
+                    GraphicsQuality.MEDIUM -> GraphicsQuality.HIGH
+                    GraphicsQuality.HIGH -> GraphicsQuality.LOW
+                    GraphicsQuality.LOW -> GraphicsQuality.MEDIUM
+                }
+                settings = settings.copy(graphicsQuality = nextQuality)
+            }
+            MenuAction.CYCLE_RESOLUTION -> {
+                resolutionIndex = (resolutionIndex + 1) % resolutionSteps.size
+                settings = settings.copy(resolutionScale = resolutionSteps[resolutionIndex])
+                applyResolutionScale(glSurfaceView.holder)
+            }
+            MenuAction.RESET_MATCH -> {
+                engine.resetMatch()
+                menuController.setMenuOpen(false)
+            }
+        }
+    }
+
     private fun createGLSurfaceView(): GLSurfaceView {
         return GLSurfaceView(this).apply {
             setEGLContextClientVersion(2)
             setRenderer(
                 StereoVRRenderer(
                     engine = engine,
+                    menuController = menuController,
                     headMatrixProvider = { synchronized(headViewMatrix) { headViewMatrix.clone() } },
                     rollDegreesProvider = { currentRollDeg },
                     settingsProvider = { settings }
                 )
             )
             renderMode = GLSurfaceView.RENDERMODE_CONTINUOUSLY
-            holder.addCallback(object : android.view.SurfaceHolder.Callback {
-                override fun surfaceCreated(holder: android.view.SurfaceHolder) {
+            holder.addCallback(object : SurfaceHolder.Callback {
+                override fun surfaceCreated(holder: SurfaceHolder) {
                     applyResolutionScale(holder)
                 }
 
                 override fun surfaceChanged(
-                    holder: android.view.SurfaceHolder,
+                    holder: SurfaceHolder,
                     format: Int,
                     width: Int,
                     height: Int
                 ) = Unit
 
-                override fun surfaceDestroyed(holder: android.view.SurfaceHolder) = Unit
+                override fun surfaceDestroyed(holder: SurfaceHolder) = Unit
             })
         }
     }
 
-    private fun applyResolutionScale(holder: android.view.SurfaceHolder) {
+    private fun applyResolutionScale(holder: SurfaceHolder) {
         val metrics = resources.displayMetrics
         val targetW = maxOf(1, (metrics.widthPixels * settings.resolutionScale).toInt())
         val targetH = maxOf(1, (metrics.heightPixels * settings.resolutionScale).toInt())
@@ -90,29 +123,51 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
             graphicsQuality = nextQuality,
             resolutionScale = resolutionSteps[resolutionIndex]
         )
-        glSurfaceView.holder.let { applyResolutionScale(it) }
+        applyResolutionScale(glSurfaceView.holder)
     }
 
     override fun onTouchEvent(event: MotionEvent?): Boolean {
         if (event != null) {
-            if (event.action == MotionEvent.ACTION_POINTER_DOWN && event.pointerCount >= 2) {
+            // 3-finger tap toggles the 3D menu
+            if (event.actionMasked == MotionEvent.ACTION_POINTER_DOWN && event.pointerCount >= 3) {
+                menuController.toggleMenu()
+                return true
+            }
+
+            // 2-finger tap cycles graphics and resolution
+            if (event.actionMasked == MotionEvent.ACTION_POINTER_DOWN && event.pointerCount == 2) {
                 cycleGraphicsAndResolution()
                 return true
             }
 
-            if (event.action == MotionEvent.ACTION_DOWN) {
-                if (engine.opponentState == OpponentState.KNOCKED_OUT || engine.playerHp <= 0f) {
-                    engine.resetMatch()
+            if (event.actionMasked == MotionEvent.ACTION_DOWN || event.actionMasked == MotionEvent.ACTION_MOVE) {
+                val w = maxOf(1f, glSurfaceView.width.toFloat())
+                val h = maxOf(1f, glSurfaceView.height.toFloat())
+                val normX = ((event.x / w) * 2f) - 1f
+                val normY = 1f - ((event.y / h) * 2f)
+
+                if (menuController.isMenuOpen) {
+                    menuController.updateHandInput(normX, normY, closed = false)
+                    if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+                        val action = menuController.handleScreenTap(normX, normY)
+                        executeMenuAction(action)
+                    }
                     return true
                 }
 
-                val midX = glSurfaceView.width / 2f
-                if (event.x < midX) {
-                    engine.throwPunch(PunchSide.LEFT)
-                } else {
-                    engine.throwPunch(PunchSide.RIGHT)
+                if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+                    if (engine.opponentState == OpponentState.KNOCKED_OUT || engine.playerHp <= 0f) {
+                        engine.resetMatch()
+                        return true
+                    }
+
+                    if (event.x < w / 2f) {
+                        engine.throwPunch(PunchSide.LEFT)
+                    } else {
+                        engine.throwPunch(PunchSide.RIGHT)
+                    }
+                    return true
                 }
-                return true
             }
         }
         return super.onTouchEvent(event)
