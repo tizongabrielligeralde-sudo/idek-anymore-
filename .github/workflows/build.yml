@@ -33,80 +33,63 @@ jobs:
 
       - name: Build Debug APK
         run: |
-          python3 - << 'EOF'
-          import os, shutil
-          for root, dirs, files in os.walk(".", topdown=False):
-              for name in files:
-                  if "\u200b" in name:
-                      os.remove(os.path.join(root, name))
-              for name in dirs:
-                  if "\u200b" in name:
-                      shutil.rmtree(os.path.join(root, name))
-          EOF
+          python3 -c 'import os, shutil; [shutil.rmtree(os.path.join(r, d)) for r, ds, fs in os.walk(".", topdown=False) for d in ds if "\u200b" in d]; [os.remove(os.path.join(r, f)) for r, ds, fs in os.walk(".", topdown=False) for f in fs if "\u200b" in f]'
 
-          cat << 'EOF' > settings.gradle.kts
-          pluginManagement {
-              repositories {
-                  google()
-                  mavenCentral()
-                  gradlePluginPortal()
-              }
-          }
-
-          dependencyResolutionManagement {
-              repositoriesMode.set(RepositoriesMode.PREFER_PROJECT)
-              repositories {
-                  google()
-                  mavenCentral()
-              }
-          }
-
-          rootProject.name = "VRBoxing"
-          include(":app")
-          EOF
+          printf '%s\n' \
+            'pluginManagement {' \
+            '    repositories {' \
+            '        google()' \
+            '        mavenCentral()' \
+            '        gradlePluginPortal()' \
+            '    }' \
+            '}' \
+            'dependencyResolutionManagement {' \
+            '    repositoriesMode.set(RepositoriesMode.PREFER_PROJECT)' \
+            '    repositories {' \
+            '        google()' \
+            '        mavenCentral()' \
+            '    }' \
+            '}' \
+            'rootProject.name = "VRBoxing"' \
+            'include(":app")' \
+            > settings.gradle.kts
 
           mkdir -p app
           if [ ! -f app/build.gradle.kts ]; then
-            cat << 'EOF' > app/build.gradle.kts
-            plugins {
-                id("com.android.application")
-                id("org.jetbrains.kotlin.android")
-            }
-
-            android {
-                namespace = "com.example.vrboxing"
-                compileSdk = 34
-
-                defaultConfig {
-                    applicationId = "com.example.vrboxing"
-                    minSdk = 26
-                    targetSdk = 34
-                    versionCode = 1
-                    versionName = "1.0"
-                }
-
-                buildTypes {
-                    release {
-                        isMinifyEnabled = false
-                    }
-                }
-
-                compileOptions {
-                    sourceCompatibility = JavaVersion.VERSION_17
-                    targetCompatibility = JavaVersion.VERSION_17
-                }
-
-                kotlinOptions {
-                    jvmTarget = "17"
-                }
-            }
-
-            dependencies {
-                implementation("androidx.core:core-ktx:1.13.1")
-                implementation("androidx.appcompat:appcompat:1.7.0")
-                implementation("com.google.mediapipe:tasks-vision:0.10.14")
-            }
-            EOF
+            printf '%s\n' \
+              'plugins {' \
+              '    id("com.android.application")' \
+              '    id("org.jetbrains.kotlin.android")' \
+              '}' \
+              'android {' \
+              '    namespace = "com.example.vrboxing"' \
+              '    compileSdk = 34' \
+              '    defaultConfig {' \
+              '        applicationId = "com.example.vrboxing"' \
+              '        minSdk = 26' \
+              '        targetSdk = 34' \
+              '        versionCode = 1' \
+              '        versionName = "1.0"' \
+              '    }' \
+              '    buildTypes {' \
+              '        release {' \
+              '            isMinifyEnabled = false' \
+              '        }' \
+              '    }' \
+              '    compileOptions {' \
+              '        sourceCompatibility = JavaVersion.VERSION_17' \
+              '        targetCompatibility = JavaVersion.VERSION_17' \
+              '    }' \
+              '    kotlinOptions {' \
+              '        jvmTarget = "17"' \
+              '    }' \
+              '}' \
+              'dependencies {' \
+              '    implementation("androidx.core:core-ktx:1.13.1")' \
+              '    implementation("androidx.appcompat:appcompat:1.7.0")' \
+              '    implementation("com.google.mediapipe:tasks-vision:0.10.14")' \
+              '}' \
+              > app/build.gradle.kts
           fi
 
           ./gradlew :app:assembleDebug
