@@ -6,9 +6,9 @@ enum class PunchSide {
 }
 
 enum class GameMap(val displayName: String) {
-    ARENA("Championship Arena"),
-    GYM("Sparring Gym"),
-    NIGHT_RING("Neon Night Ring")
+    RING("Championship Ring"),
+    STREET_ALLEY("Street Alley"),
+    BAR("Underground Bar")
 }
 
 enum class CameraResolution(val width: Int, val height: Int, val label: String) {
@@ -18,9 +18,9 @@ enum class CameraResolution(val width: Int, val height: Int, val label: String) 
 }
 
 enum class MenuClickGesture(val label: String) {
-    PINCH("Pinch"),
-    FIST("Fist"),
-    POINT("Point")
+    CLOSE_AND_OPEN_QUICK("Close & Open"),
+    PINCH_SNAP("Pinch Snap"),
+    HOLD_STILL("Hold Still")
 }
 
 enum class GraphicsQuality(val label: String) {
@@ -29,9 +29,23 @@ enum class GraphicsQuality(val label: String) {
     HIGH("High")
 }
 
+enum class OpponentState {
+    IDLE,
+    TELEGRAPH,
+    ATTACK,
+    STUNNED,
+    GUARD
+}
+
 data class GameSettings(
-    var map: GameMap = GameMap.ARENA,
+    var selectedMap: GameMap = GameMap.RING,
+    var stereoEnabled: Boolean = true,
+    var handTrackingEnabled: Boolean = true,
     var cameraResolution: CameraResolution = CameraResolution.MEDIUM,
-    var menuClickGesture: MenuClickGesture = MenuClickGesture.PINCH,
-    var graphicsQuality: GraphicsQuality = GraphicsQuality.MEDIUM
+    var menuClickGesture: MenuClickGesture = MenuClickGesture.CLOSE_AND_OPEN_QUICK,
+    var graphicsQuality: GraphicsQuality = GraphicsQuality.MEDIUM,
+    var resolutionScale: Float = 1.0f,
+    var ipdMeters: Float = 0.064f,
+    var fovDeg: Float = 75f,
+    var detailLevel: Int = 1
 )
