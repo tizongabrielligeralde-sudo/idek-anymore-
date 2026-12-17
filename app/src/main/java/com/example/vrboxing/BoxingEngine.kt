@@ -63,7 +63,7 @@ class BoxingEngine(
                     stateTimer = 0f
                 }
             }
-            OpponentState.STUNNED, OpponentState.STUNNED -> {
+            OpponentState.STUNNED -> {
                 if (stateTimer > 0.6f) {
                     opponentState = OpponentState.IDLE
                     stateTimer = 0f
