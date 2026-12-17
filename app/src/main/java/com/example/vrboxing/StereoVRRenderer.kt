@@ -31,9 +31,9 @@ class StereoVRRenderer(
     private var lastFrameNanos: Long = 0L
 
     private var programId: Int = 0
-    private var positionHandle: Int = 0
-    private var mvpMatrixHandle: Int = 0
-    private var colorHandle: Int = 0
+    private var positionHandle: Int = -1
+    private var mvpMatrixHandle: Int = -1
+    private var colorHandle: Int = -1
 
     private val projMatrix = FloatArray(16)
     private val viewMatrix = FloatArray(16)
@@ -112,6 +112,11 @@ class StereoVRRenderer(
     """.trimIndent()
 
     override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
+        programId = 0
+        positionHandle = -1
+        mvpMatrixHandle = -1
+        colorHandle = -1
+
         val activeSettings = settingsProvider?.invoke() ?: engine.settings
         val clearColor = mapClearColor(activeSettings.selectedMap)
         GLES20.glClearColor(clearColor[0], clearColor[1], clearColor[2], 1.0f)
@@ -119,13 +124,31 @@ class StereoVRRenderer(
 
         val vertexShader = compileShader(GLES20.GL_VERTEX_SHADER, vertexShaderCode)
         val fragmentShader = compileShader(GLES20.GL_FRAGMENT_SHADER, fragmentShaderCode)
-
-        programId = GLES20.glCreateProgram().also { prog ->
-            GLES20.glAttachShader(prog, vertexShader)
-            GLES20.glAttachShader(prog, fragmentShader)
-            GLES20.glLinkProgram(prog)
+        if (vertexShader == 0 || fragmentShader == 0) {
+            if (vertexShader != 0) GLES20.glDeleteShader(vertexShader)
+            if (fragmentShader != 0) GLES20.glDeleteShader(fragmentShader)
+            return
         }
 
+        val prog = GLES20.glCreateProgram()
+        if (prog == 0) {
+            GLES20.glDeleteShader(vertexShader)
+            GLES20.glDeleteShader(fragmentShader)
+            return
+        }
+
+        GLES20.glAttachShader(prog, vertexShader)
+        GLES20.glAttachShader(prog, fragmentShader)
+        GLES20.glLinkProgram(prog)
+
+        val linked = IntArray(1)
+        GLES20.glGetProgramiv(prog, GLES20.GL_LINK_STATUS, linked, 0)
+        if (linked[0] == 0) {
+            GLES20.glDeleteProgram(prog)
+            return
+        }
+
+        programId = prog
         positionHandle = GLES20.glGetAttribLocation(programId, "vPosition")
         mvpMatrixHandle = GLES20.glGetUniformLocation(programId, "uMVPMatrix")
         colorHandle = GLES20.glGetUniformLocation(programId, "vColor")
@@ -140,6 +163,9 @@ class StereoVRRenderer(
     }
 
     override fun onDrawFrame(gl: GL10?) {
+        if (programId == 0 || surfaceWidth <= 0 || surfaceHeight <= 0) return
+        if (positionHandle < 0 || mvpMatrixHandle < 0 || colorHandle < 0) return
+
         val now = System.nanoTime()
         val deltaTime = if (lastFrameNanos == 0L) {
             0.016f
@@ -167,7 +193,7 @@ class StereoVRRenderer(
             GLES20.glViewport(0, 0, halfWidth, surfaceHeight)
             renderEyeScene(-halfIpd, aspect, activeSettings.selectedMap)
 
-            GLES20.glViewport(halfWidth, 0, surfaceWidth - halfWidth, surfaceHeight)
+            GLES20.glViewport(halfWidth, 0, (surfaceWidth - halfWidth).coerceAtLeast(1), surfaceHeight)
             renderEyeScene(halfIpd, aspect, activeSettings.selectedMap)
         } else {
             val aspect = surfaceWidth.toFloat() / surfaceHeight.toFloat()
@@ -179,7 +205,7 @@ class StereoVRRenderer(
     private fun syncSettingsFromEngine(): GameSettings {
         val settings = settingsProvider?.invoke() ?: engine.settings
         ipdMeters = settings.ipdMeters
-        fovDeg = settings.fovDeg
+        fovDeg = settings.fovDeg.coerceIn(30f, 120f)
         detailLevel = when (settings.graphicsQuality) {
             GraphicsQuality.LOW -> 0
             GraphicsQuality.MEDIUM -> 1
@@ -350,6 +376,7 @@ class StereoVRRenderer(
         Matrix.scaleM(modelMatrix, 0, sx, sy, sz)
         Matrix.multiplyMM(mvpMatrix, 0, vpMatrix, 0, modelMatrix, 0)
 
+        vertexBuffer.position(0)
         GLES20.glEnableVertexAttribArray(positionHandle)
         GLES20.glVertexAttribPointer(
             positionHandle, 3, GLES20.GL_FLOAT, false, 3 * 4, vertexBuffer
@@ -369,9 +396,16 @@ class StereoVRRenderer(
     }
 
     private fun compileShader(type: Int, shaderCode: String): Int {
-        return GLES20.glCreateShader(type).also { shader ->
-            GLES20.glShaderSource(shader, shaderCode)
-            GLES20.glCompileShader(shader)
+        val shader = GLES20.glCreateShader(type)
+        if (shader == 0) return 0
+        GLES20.glShaderSource(shader, shaderCode)
+        GLES20.glCompileShader(shader)
+        val compiled = IntArray(1)
+        GLES20.glGetShaderiv(shader, GLES20.GL_COMPILE_STATUS, compiled, 0)
+        if (compiled[0] == 0) {
+            GLES20.glDeleteShader(shader)
+            return 0
         }
+        return shader
     }
 }
