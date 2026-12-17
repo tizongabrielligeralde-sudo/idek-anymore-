@@ -1,0 +1,121 @@
+package com.example.vrboxing
+
+import android.content.Context
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
+import android.opengl.GLSurfaceView
+import android.opengl.Matrix
+import android.os.Build
+import android.os.Bundle
+import android.view.MotionEvent
+import android.view.View
+import android.view.WindowInsets
+import android.view.WindowInsetsController
+import androidx.appcompat.app.AppCompatActivity
+
+class MainActivity : AppCompatActivity(), SensorEventListener {
+
+    private lateinit var glSurfaceView: GLSurfaceView
+    private lateinit var sensorManager: SensorManager
+    private var rotationSensor: Sensor? = null
+
+    private val engine = BoxingEngine()
+    private val rawRotationMatrix = FloatArray(9)
+    private val headViewMatrix = FloatArray(16).apply { Matrix.setIdentityM(this, 0) }
+    private val orientationAngles = FloatArray(3)
+    private var currentRollDeg = 0f
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+
+        hideSystemBars()
+
+        sensorManager = getSystemService(Context.SENSOR_SERVICE) as SensorManager
+        rotationSensor = sensorManager.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR)
+
+        glSurfaceView = GLSurfaceView(this).apply {
+            setEGLContextClientVersion(2)
+            setRenderer(
+                StereoVRRenderer(
+                    engine = engine,
+                    headMatrixProvider = { synchronized(headViewMatrix) { headViewMatrix.clone() } },
+                    rollDegreesProvider = { currentRollDeg }
+                )
+            )
+            renderMode = GLSurfaceView.RENDERMODE_CONTINUOUSLY
+        }
+
+        setContentView(glSurfaceView)
+    }
+
+    override fun onTouchEvent(event: MotionEvent?): Boolean {
+        if (event != null && event.action == MotionEvent.ACTION_DOWN) {
+            if (engine.opponentState == OpponentState.KNOCKED_OUT || engine.playerHp <= 0f) {
+                engine.resetMatch()
+                return true
+            }
+
+            val midX = glSurfaceView.width / 2f
+            if (event.x < midX) {
+                engine.throwPunch(PunchSide.LEFT)
+            } else {
+                engine.throwPunch(PunchSide.RIGHT)
+            }
+            return true
+        }
+        return super.onTouchEvent(event)
+    }
+
+    override fun onSensorChanged(event: SensorEvent?) {
+        if (event?.sensor?.type != Sensor.TYPE_ROTATION_VECTOR) return
+
+        SensorManager.getRotationMatrixFromVector(rawRotationMatrix, event.values)
+        SensorManager.getOrientation(rawRotationMatrix, orientationAngles)
+        currentRollDeg = Math.toDegrees(orientationAngles[2].toDouble()).toFloat()
+
+        // Convert 3x3 rotation matrix into a 4x4 camera rotation matrix
+        val rot4 = FloatArray(16)
+        rot4[0] = rawRotationMatrix[0]; rot4[1] = rawRotationMatrix[1]; rot4[2] = rawRotationMatrix[2]; rot4[3] = 0f
+        rot4[4] = rawRotationMatrix[3]; rot4[5] = rawRotationMatrix[4]; rot4[6] = rawRotationMatrix[5]; rot4[7] = 0f
+        rot4[8] = rawRotationMatrix[6]; rot4[9] = rawRotationMatrix[7]; rot4[10] = rawRotationMatrix[8]; rot4[11] = 0f
+        rot4[12] = 0f; rot4[13] = 0f; rot4[14] = 0f; rot4[15] = 1f
+
+        synchronized(headViewMatrix) {
+            Matrix.transposeM(headViewMatrix, 0, rot4, 0)
+        }
+    }
+
+    override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
+
+    override fun onResume() {
+        super.onResume()
+        hideSystemBars()
+        rotationSensor?.let {
+            sensorManager.registerListener(this, it, SensorManager.SENSOR_DELAY_GAME)
+        }
+        glSurfaceView.onResume()
+    }
+
+    override fun onPause() {
+        super.onPause()
+        sensorManager.unregisterListener(this)
+        glSurfaceView.onPause()
+    }
+
+    private fun hideSystemBars() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            window.insetsController?.let { controller ->
+                controller.hide(WindowInsets.Type.statusBars() or WindowInsets.Type.navigationBars())
+                controller.systemBarsBehavior = WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            }
+        } else {
+            @Suppress("DEPRECATION")
+            window.decorView.systemUiVisibility =
+                View.SYSTEM_UI_FLAG_FULLSCREEN or
+                    View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or
+                    View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+        }
+    }
+}
