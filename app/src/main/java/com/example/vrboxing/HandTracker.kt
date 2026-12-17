@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.os.SystemClock
 import com.google.mediapipe.framework.image.BitmapImageBuilder
+import com.google.mediapipe.tasks.components.containers.NormalizedLandmark
 import com.google.mediapipe.tasks.core.BaseOptions
 import com.google.mediapipe.tasks.vision.core.RunningMode
 import com.google.mediapipe.tasks.vision.handlandmarker.HandLandmarker
@@ -14,6 +15,7 @@ class HandTracker(
     context: Context,
     private val engine: BoxingEngine,
     private val menuController: MenuController,
+    private val gestureModeProvider: () -> MenuClickGesture,
     private val onMenuAction: (MenuAction) -> Unit,
     private val punchScaleDeltaThreshold: Float = 0.045f,
     private val punchCooldownMs: Long = 320L
@@ -48,10 +50,9 @@ class HandTracker(
         handLandmarker?.detectAsync(mpImage, timestampMs)
     }
 
-    private fun isHandClenched(landmarks: List<com.google.mediapipe.tasks.components.containers.NormalizedLandmark>): Boolean {
+    private fun isHandClenched(landmarks: List<NormalizedLandmark>): Boolean {
         if (landmarks.size <= 20) return false
         val wrist = landmarks[0]
-        // Compare fingertip distances (index 8, middle 12, ring 16, pinky 20) to MCP knuckles (5, 9, 13, 17)
         val fingerTips = intArrayOf(8, 12, 16, 20)
         val fingerMcps = intArrayOf(5, 9, 13, 17)
         var curledCount = 0
@@ -68,6 +69,16 @@ class HandTracker(
         return curledCount >= 3
     }
 
+    private fun thumbIndexPinchDistance(landmarks: List<NormalizedLandmark>): Float {
+        if (landmarks.size <= 8) return 1f
+        val thumbTip = landmarks[4]
+        val indexTip = landmarks[8]
+        return hypot(
+            (thumbTip.x() - indexTip.x()).toDouble(),
+            (thumbTip.y() - indexTip.y()).toDouble()
+        ).toFloat()
+    }
+
     private fun onLandmarkResult(result: HandLandmarkerResult) {
         val now = SystemClock.uptimeMillis()
         val landmarksList = result.landmarks()
@@ -80,12 +91,19 @@ class HandTracker(
             val wrist = landmarks[0]
             val middleMcp = landmarks[9]
 
-            // Map normalized camera coords [0..1] to menu/pointer coords [-1..1]
             val pointerNormX = ((1f - middleMcp.x()) * 2f) - 1f
-            val pointerNormY = (1f - (middleMcp.y() * 2f))
+            val pointerNormY = 1f - (middleMcp.y() * 2f)
             val clenched = isHandClenched(landmarks)
+            val pinchDist = thumbIndexPinchDistance(landmarks)
 
-            val action = menuController.updateHandInput(pointerNormX, pointerNormY, clenched, now)
+            val action = menuController.updateHandGesture(
+                normX = pointerNormX,
+                normY = pointerNormY,
+                handClosed = clenched,
+                pinchDistance = pinchDist,
+                gestureMode = gestureModeProvider(),
+                nowMs = now
+            )
             if (action != MenuAction.NONE) {
                 onMenuAction(action)
                 continue
