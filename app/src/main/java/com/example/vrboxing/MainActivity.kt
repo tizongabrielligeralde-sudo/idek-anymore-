@@ -24,13 +24,18 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
 
     private val engine = BoxingEngine()
     private val menuController = MenuController()
+
+    @Volatile
     private var settings = GameSettings()
+
     private val resolutionSteps = floatArrayOf(1.0f, 0.75f, 0.5f)
     private var resolutionIndex = 0
 
     private val rawRotationMatrix = FloatArray(9)
     private val headViewMatrix = FloatArray(16).apply { Matrix.setIdentityM(this, 0) }
     private val orientationAngles = FloatArray(3)
+
+    @Volatile
     private var currentRollDeg = 0f
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -41,14 +46,25 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         sensorManager = getSystemService(Context.SENSOR_SERVICE) as SensorManager
         rotationSensor = sensorManager.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR)
 
+        engine.isMenuOpen = menuController.isMenuOpen
         glSurfaceView = createGLSurfaceView()
         setContentView(glSurfaceView)
+    }
+
+    private fun setMenuState(open: Boolean) {
+        menuController.setMenuOpen(open)
+        engine.isMenuOpen = menuController.isMenuOpen
+    }
+
+    private fun toggleMenuState() {
+        menuController.toggleMenu()
+        engine.isMenuOpen = menuController.isMenuOpen
     }
 
     private fun executeMenuAction(action: MenuAction) {
         when (action) {
             MenuAction.NONE -> Unit
-            MenuAction.RESUME -> menuController.setMenuOpen(false)
+            MenuAction.RESUME -> setMenuState(false)
             MenuAction.CYCLE_MAP -> {
                 val nextMap = when (settings.selectedMap) {
                     GameMap.RING -> GameMap.STREET_ALLEY
@@ -94,7 +110,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
             }
             MenuAction.RESET_MATCH -> {
                 engine.resetMatch()
-                menuController.setMenuOpen(false)
+                setMenuState(false)
             }
         }
     }
@@ -130,9 +146,10 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
     }
 
     private fun applyResolutionScale(holder: SurfaceHolder) {
+        val scale = settings.resolutionScale.coerceIn(0.25f, 1.0f)
         val metrics = resources.displayMetrics
-        val targetW = maxOf(1, (metrics.widthPixels * settings.resolutionScale).toInt())
-        val targetH = maxOf(1, (metrics.heightPixels * settings.resolutionScale).toInt())
+        val targetW = maxOf(1, (metrics.widthPixels * scale).toInt())
+        val targetH = maxOf(1, (metrics.heightPixels * scale).toInt())
         holder.setFixedSize(targetW, targetH)
     }
 
@@ -153,7 +170,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
     override fun onTouchEvent(event: MotionEvent?): Boolean {
         if (event != null) {
             if (event.actionMasked == MotionEvent.ACTION_POINTER_DOWN && event.pointerCount >= 3) {
-                menuController.toggleMenu()
+                toggleMenuState()
                 return true
             }
 
@@ -165,14 +182,17 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
             if (event.actionMasked == MotionEvent.ACTION_DOWN || event.actionMasked == MotionEvent.ACTION_MOVE) {
                 val w = maxOf(1f, glSurfaceView.width.toFloat())
                 val h = maxOf(1f, glSurfaceView.height.toFloat())
-                val normX = ((event.x / w) * 2f) - 1f
-                val normY = 1f - ((event.y / h) * 2f)
+                val touchX = event.getX(0)
+                val touchY = event.getY(0)
+                val normX = ((touchX / w) * 2f) - 1f
+                val normY = 1f - ((touchY / h) * 2f)
 
                 if (menuController.isMenuOpen) {
                     menuController.updatePointerOnly(normX, normY)
                     if (event.actionMasked == MotionEvent.ACTION_DOWN) {
                         val action = menuController.handleScreenTap(normX, normY)
                         executeMenuAction(action)
+                        engine.isMenuOpen = menuController.isMenuOpen
                     }
                     return true
                 }
@@ -183,7 +203,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
                         return true
                     }
 
-                    if (event.x < w / 2f) {
+                    if (touchX < w / 2f) {
                         engine.throwPunch(PunchSide.LEFT)
                     } else {
                         engine.throwPunch(PunchSide.RIGHT)
