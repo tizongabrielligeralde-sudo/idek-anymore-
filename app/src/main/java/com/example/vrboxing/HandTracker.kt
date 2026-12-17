@@ -13,6 +13,8 @@ import kotlin.math.hypot
 class HandTracker(
     context: Context,
     private val engine: BoxingEngine,
+    private val menuController: MenuController,
+    private val onMenuAction: (MenuAction) -> Unit,
     private val punchScaleDeltaThreshold: Float = 0.045f,
     private val punchCooldownMs: Long = 320L
 ) {
@@ -46,6 +48,26 @@ class HandTracker(
         handLandmarker?.detectAsync(mpImage, timestampMs)
     }
 
+    private fun isHandClenched(landmarks: List<com.google.mediapipe.tasks.components.containers.NormalizedLandmark>): Boolean {
+        if (landmarks.size <= 20) return false
+        val wrist = landmarks[0]
+        // Compare fingertip distances (index 8, middle 12, ring 16, pinky 20) to MCP knuckles (5, 9, 13, 17)
+        val fingerTips = intArrayOf(8, 12, 16, 20)
+        val fingerMcps = intArrayOf(5, 9, 13, 17)
+        var curledCount = 0
+
+        for (k in fingerTips.indices) {
+            val tip = landmarks[fingerTips[k]]
+            val mcp = landmarks[fingerMcps[k]]
+            val tipToWrist = hypot((tip.x() - wrist.x()).toDouble(), (tip.y() - wrist.y()).toDouble())
+            val mcpToWrist = hypot((mcp.x() - wrist.x()).toDouble(), (mcp.y() - wrist.y()).toDouble())
+            if (tipToWrist < mcpToWrist * 1.05) {
+                curledCount++
+            }
+        }
+        return curledCount >= 3
+    }
+
     private fun onLandmarkResult(result: HandLandmarkerResult) {
         val now = SystemClock.uptimeMillis()
         val landmarksList = result.landmarks()
@@ -57,8 +79,21 @@ class HandTracker(
 
             val wrist = landmarks[0]
             val middleMcp = landmarks[9]
-            val span = hypot((middleMcp.x() - wrist.x()).toDouble(), (middleMcp.y() - wrist.y()).toDouble()).toFloat()
 
+            // Map normalized camera coords [0..1] to menu/pointer coords [-1..1]
+            val pointerNormX = ((1f - middleMcp.x()) * 2f) - 1f
+            val pointerNormY = (1f - (middleMcp.y() * 2f))
+            val clenched = isHandClenched(landmarks)
+
+            val action = menuController.updateHandInput(pointerNormX, pointerNormY, clenched, now)
+            if (action != MenuAction.NONE) {
+                onMenuAction(action)
+                continue
+            }
+
+            if (menuController.isMenuOpen) continue
+
+            val span = hypot((middleMcp.x() - wrist.x()).toDouble(), (middleMcp.y() - wrist.y()).toDouble()).toFloat()
             val label = handednessList.getOrNull(i)?.firstOrNull()?.categoryName()
             val side = when (label) {
                 "Left" -> PunchSide.LEFT
