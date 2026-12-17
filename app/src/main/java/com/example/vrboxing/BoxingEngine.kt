@@ -35,35 +35,35 @@ class BoxingEngine(
         elapsed += deltaTime
         stateTimer += deltaTime
 
-        // Decay glove extensions back to guard position
         leftGloveExtend = (leftGloveExtend - deltaTime * 4f).coerceAtLeast(0f)
         rightGloveExtend = (rightGloveExtend - deltaTime * 4f).coerceAtLeast(0f)
 
-        // Subtle lateral weave
-        opponentX = sin(elapsed * 1.4f) * 0.45f
+        if (opponentState != OpponentState.KNOCKED_OUT) {
+            opponentX = sin(elapsed * 1.4f) * 0.45f
+        }
 
         when (opponentState) {
             OpponentState.IDLE -> {
                 if (stateTimer > 2.2f) {
                     telegraphGlove = if (Math.random() < 0.5) PunchSide.LEFT else PunchSide.RIGHT
-                    opponentState = OpponentState.TELEGRAPH
+                    opponentState = OpponentState.WINDUP
                     stateTimer = 0f
                 }
             }
-            OpponentState.TELEGRAPH -> {
+            OpponentState.TELEGRAPH, OpponentState.WINDUP -> {
                 if (stateTimer > 0.7f) {
-                    opponentState = OpponentState.ATTACK
+                    opponentState = OpponentState.STRIKE
                     stateTimer = 0f
                     applyBotDamage(8f)
                 }
             }
-            OpponentState.ATTACK -> {
+            OpponentState.ATTACK, OpponentState.STRIKE -> {
                 if (stateTimer > 0.35f) {
                     opponentState = OpponentState.IDLE
                     stateTimer = 0f
                 }
             }
-            OpponentState.STUNNED -> {
+            OpponentState.STUNNED, OpponentState.STAGGERED -> {
                 if (stateTimer > 0.6f) {
                     opponentState = OpponentState.IDLE
                     stateTimer = 0f
@@ -75,6 +75,9 @@ class BoxingEngine(
                     stateTimer = 0f
                 }
             }
+            OpponentState.KNOCKED_OUT -> {
+                // Remains knocked out until resetMatch()
+            }
         }
     }
 
@@ -84,11 +87,11 @@ class BoxingEngine(
         } else {
             rightGloveExtend = 1.0f
         }
-        if (isPaused || isMenuOpen) return
+        if (isPaused || isMenuOpen || opponentState == OpponentState.KNOCKED_OUT) return
 
         val damage = (power * 10f).coerceIn(2f, 25f)
         opponentHp = (opponentHp - damage).coerceAtLeast(0f)
-        opponentState = OpponentState.STUNNED
+        opponentState = if (opponentHp <= 0f) OpponentState.KNOCKED_OUT else OpponentState.STAGGERED
         stateTimer = 0f
     }
 
